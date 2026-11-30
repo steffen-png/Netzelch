@@ -58,7 +58,9 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   25 Bildern. Den Bildschirm berühren bricht ab und speichert das bisherige Stück.
   Statusleiste und schwebende Knöpfe oben erscheinen nur einmal, der Scrollbalken wird übermalt.
   Unten klebende Leisten („Übungen“, „Start“) kommen nicht ins Bild: Es endet direkt über ihnen.
-  Löst sich die „Übungen“-Leiste beim Scrollen und wandert nach oben, ist die Aufnahme fertig.
+  Die Aufnahme endet über dem Abschnitt „Übungen“, egal in welcher Farbe: Die App liest die Überschrift als
+  Text und hört auf, sobald sie nicht mehr unten klebt, sondern nach oben wandert.
+  Die Meldung am Ende nennt den Grund (Übungen erreicht, Seitenende, Höchstlänge …).
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert).
 - Gespeichert als PNG in **Bilder/Trainingsapp**. Dateiname ist das Datum aus der Kopfzeile der Trainingsapp,
   z. B. „30. November 2026“ → `2026-11-30.png` (bei mehreren `2026-11-30 (1).png` …). Weiter unten auf der Seite

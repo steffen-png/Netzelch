@@ -157,6 +157,26 @@ final class StitchMath {
     }
 
     /**
+     * Oberkante des farbigen Felds, in dem eine Überschrift steht (z. B. „Übungen“).
+     * Von knapp über der Überschrift nach oben, solange die Zeilen wie der Feldhintergrund
+     * aussehen; dann noch etwas Abstand für die abgerundeten Ecken.
+     *
+     * @param titleTop Oberkante der Überschrift auf dem Bildschirm
+     * @param titleHeight Höhe ihres Textfelds; ist es sehr hoch, ist es schon das ganze Feld
+     */
+    static int panelTop(int[] sig, int h, int titleTop, int titleHeight) {
+        if (titleHeight > h / 10) return Math.max(0, titleTop);
+        int ref = titleTop - h / 80;
+        int fallback = Math.max(0, titleTop - h / 25);
+        if (ref <= 0) return fallback;
+        int limit = Math.max(0, titleTop - h / 12);
+        int y = ref;
+        while (y - 1 >= limit && rowsMatch(sig, y - 1, sig, ref)) y--;
+        if (y <= limit) return fallback;
+        return Math.max(0, y - h / 50);
+    }
+
+    /**
      * Übermalt den Scrollbalken am rechten Rand mit der Farbe links daneben,
      * damit er im langen Bild nicht als Striche auftaucht.
      */
@@ -167,7 +187,8 @@ final class StitchMath {
         for (int x = w - band; x < w; x++) {
             int run = 0;
             for (int y = 0; y <= h; y++) {
-                boolean thumb = y < h && luma(argb[y * w + x]) - luma(argb[y * w + ref]) >= 50;
+                boolean thumb = y < h && luma(argb[y * w + x]) >= 90
+                        && luma(argb[y * w + x]) - luma(argb[y * w + ref]) >= 30;
                 if (thumb) {
                     run++;
                 } else {

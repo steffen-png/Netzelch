@@ -77,6 +77,8 @@ public class ShotService extends AccessibilityService
     private static final int MAX_ROWS = 24000;
     /** Android erlaubt etwa einen Screenshot pro Sekunde. */
     private static final long SHOT_INTERVAL_MS = 1100;
+    /** Beim langen Screenshot endet das Bild über diesem Abschnitt. */
+    private static final String STOP_HEADING = "Übungen";
 
     /** Gesetzt, solange der Dienst läuft. Die App zeigt damit den Status an. */
     static volatile boolean running;
@@ -107,6 +109,9 @@ public class ShotService extends AccessibilityService
     private int footerTop;
     private final List<Bitmap> strips = new ArrayList<>();
     private String longDate;
+    /** Wo die Überschrift STOP_HEADING zuerst gesehen wurde (Bildschirmzeile), sonst -1. */
+    private int headingFirst;
+    private String endReason;
 
     // Zuletzt gefundenes Datum (für Screenshots, auf denen die Kopfzeile fehlt)
     private String lastDate, lastDatePkg;
@@ -347,12 +352,17 @@ public class ShotService extends AccessibilityService
         prevSig = null;
         footer = null;
         longDate = findDate();
+        headingFirst = -1;
         strips.clear();
         handler.postDelayed(this::longShot, 400);
     }
 
     private void longShot() {
-        grab(bitmap -> saver.execute(() -> longFrame(bitmap)),
+        grab(bitmap -> {
+                    // Die Seite steht still: Position der Überschrift passt zum Bild.
+                    Rect heading = findHeading();
+                    saver.execute(() -> longFrame(bitmap, heading));
+                },
                 code -> {
                     if (frames == 0) {
                         longRunning = false;
@@ -365,7 +375,7 @@ public class ShotService extends AccessibilityService
     }
 
     /** Verarbeitet eine Aufnahme. Läuft im Hintergrund. */
-    private void longFrame(Bitmap bitmap) {
+    private void longFrame(Bitmap bitmap, Rect heading) {
         int w = bitmap.getWidth(), h = bitmap.getHeight();
         int[] px = new int[w * h];
         bitmap.getPixels(px, 0, w, 0, 0, w, h);
@@ -385,6 +395,11 @@ public class ShotService extends AccessibilityService
             prevStart = 0;
             lastEnd = h;
             frames = 1;
+            endReason = null;
+            if (heading != null) {
+                headingFirst = heading.top;
+                if (cutAtHeading(sig, heading, 0)) return;
+            }
             handler.post(this::scrollThenShoot);
             return;
         }
@@ -392,6 +407,7 @@ public class ShotService extends AccessibilityService
         int d = StitchMath.findShift(prevSig, sig, h);
         if (d <= 0) {
             // 0: Seitenende erreicht. -1: Bild passt nicht (z. B. Seite gewechselt).
+            endReason = d == 0 ? "Seitenende" : "Bild passte nicht mehr";
             longFinish();
             return;
         }
@@ -405,8 +421,13 @@ public class ShotService extends AccessibilityService
         prevSig = sig;
         prevStart = top;
         frames++;
+        if (heading != null) {
+            if (headingFirst < 0) headingFirst = heading.top;
+            if (cutAtHeading(sig, heading, top)) return;
+        }
         if (released >= 0) {
             lastEnd = released;
+            endReason = "Leiste gelöst";
             longFinish();
             return;
         }
@@ -417,10 +438,59 @@ public class ShotService extends AccessibilityService
         // Am Seitenende: das letzte Bild endet über den klebenden Leisten („Start“).
         lastEnd = footer != null ? bottom : h;
         if (frames >= MAX_FRAMES || rows + h > MAX_ROWS) {
+            endReason = "Höchstlänge";
             longFinish();
         } else {
             handler.post(this::scrollThenShoot);
         }
+    }
+
+    /**
+     * Endet die Aufnahme an der Überschrift STOP_HEADING? Ja, sobald sie nicht mehr unten
+     * klebt: wenn sie gegenüber ihrer ersten Position nach oben gewandert ist oder im
+     * oberen Teil des Bildes steht. Dann endet das Bild über ihrem Feld.
+     */
+    private boolean cutAtHeading(int[] sig, Rect heading, int top) {
+        int h = frameH;
+        boolean moved = heading.top < headingFirst - h / 100;
+        boolean inContent = heading.top < h * 0.72;
+        if (!moved && !inContent) return false;
+        int cut = StitchMath.panelTop(sig, h, heading.top, heading.height());
+        lastEnd = Math.max(top + 1, cut);
+        endReason = STOP_HEADING + " erreicht";
+        longFinish();
+        return true;
+    }
+
+    /** Bildschirmposition der Überschrift STOP_HEADING in der App, oder null. */
+    private Rect findHeading() {
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                Rect r = searchHeading(w.getRoot(), new int[]{0});
+                if (r != null) return r;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    private Rect searchHeading(AccessibilityNodeInfo node, int[] count) {
+        if (node == null || count[0]++ > 3000) return null;
+        if (isHeading(node.getText()) || isHeading(node.getContentDescription())) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.height() > 0 && r.bottom > 0 && r.top < screen().height()) return r;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            Rect r = searchHeading(node.getChild(i), count);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private static boolean isHeading(CharSequence text) {
+        return text != null && text.toString().trim().equalsIgnoreCase(STOP_HEADING);
     }
 
     private void addStrip(int[] px, int from, int to) {
@@ -477,6 +547,7 @@ public class ShotService extends AccessibilityService
         prevPixels = null;
         prevSig = null;
         int count = frames;
+        String reason = endReason;
         Bitmap result = null;
         try {
             result = Bitmap.createBitmap(frameW, rows, Bitmap.Config.ARGB_8888);
@@ -502,7 +573,8 @@ public class ShotService extends AccessibilityService
                 vibrate(25);
                 handler.postDelayed(() -> vibrate(25), 150);
                 flash(OK);
-                Toast.makeText(this, "Langer Screenshot aus " + count + " Bildern gespeichert.",
+                Toast.makeText(this, "Langer Screenshot aus " + count + " Bildern gespeichert"
+                                + (reason != null ? " (" + reason + ")." : "."),
                         Toast.LENGTH_SHORT).show();
             }
         });
