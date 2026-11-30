@@ -246,6 +246,8 @@ final class Uploader {
     static String explain(int code, String body) {
         String b = body == null ? "" : body;
         if (b.contains("accounts.google.com") || b.contains("ServiceLogin")) return LOGIN;
+        // Google lässt anonyme Aufrufe nicht durch: Zugriff steht nicht auf „Jeder“.
+        if (code == 401 || code == 403) return "HTTP " + code + ": " + LOGIN;
         if (b.contains("doPost")) {
             return "Im bereitgestellten Skript fehlt doPost. Skript einfügen, speichern und unter "
                     + "„Bereitstellungen verwalten“ eine neue Version bereitstellen.";
@@ -256,7 +258,7 @@ final class Uploader {
                     + "tippen und den Zugriff erlauben, dann neu bereitstellen.";
         }
         String text = b.replaceAll("(?s)<(script|style)[^>]*>.*?</\\1>", " ")
-                .replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+                .replaceAll("<[^>]+>", " ").replaceAll("&nbsp;", " ").replaceAll("\\s+", " ").trim();
         if (text.length() > 160) text = text.substring(0, 160) + " …";
         return "Unerwartete Antwort (HTTP " + code + "): " + (text.isEmpty() ? "leer" : text);
     }
