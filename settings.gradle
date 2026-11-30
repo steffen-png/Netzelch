@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "HalloWelt"
-include ":app", ":reanimation"
+include ":app", ":reanimation", ":screenshot"

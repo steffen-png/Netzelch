@@ -47,3 +47,22 @@ Zeitgeber für eine Reanimation mit großen Kacheln:
 Download: https://github.com/steffen-png/Netzelch/releases/download/reanimation/Reanimation.apk
 
 Die App ist eine Merkhilfe und ersetzt keine Leitlinie oder Ausbildung.
+
+# Screenshot-Knopf – dritte App (Modul `screenshot`)
+
+Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Screenshot.
+
+- Tippen: Screenshot. Der Knopf blendet sich dafür kurz aus, das Handy vibriert und der Knopf leuchtet grün.
+- Ziehen: Knopf verschieben (die Position bleibt gespeichert). Lange drücken: die App öffnen.
+- Gespeichert als PNG in **Bilder/Trainingsapp**, Dateiname z. B. `Strava_2026-11-30_18-05-12.png`.
+- „Trainingsapp wählen“: Der Knopf erscheint nur, solange diese App vorn ist. Sonst erscheint er überall.
+- Die App zeigt die gespeicherten Screenshots als Vorschau. Tippen öffnet ein Bild, lange drücken teilt oder löscht es.
+
+Einrichtung (einmalig): App öffnen → „Einstellungen öffnen“ → unter Bedienungshilfen „Screenshot-Knopf“
+einschalten. Android schützt Bedienungshilfen von Apps, die nicht aus dem Play Store kommen. Ist der
+Schalter gesperrt, in der App „App-Info öffnen“ → ⋮ → „Eingeschränkte Einstellungen zulassen“ tippen.
+
+Die App braucht Android 11 oder neuer. Sie liest keine Bildschirminhalte aus. Ins Internet geht sie
+nur für die Update-Prüfung.
+
+Download: https://github.com/steffen-png/Netzelch/releases/download/screenshot/Screenshot.apk
