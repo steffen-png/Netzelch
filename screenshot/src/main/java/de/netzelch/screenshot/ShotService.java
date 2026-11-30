@@ -98,6 +98,11 @@ public class ShotService extends AccessibilityService
     private int frameW, frameH, frames, rows;
     private int[] prevPixels, prevSig;
     private int prevStart;
+    /** Wo das letzte Bild endet: über der unten klebenden Leiste. */
+    private int lastEnd;
+    /** Anfang der unten klebenden Leiste (z. B. „Übungen“) und wo sie klebt. */
+    private int[] footer;
+    private int footerTop;
     private final List<Bitmap> strips = new ArrayList<>();
 
     @Override
@@ -332,6 +337,7 @@ public class ShotService extends AccessibilityService
         rows = 0;
         prevPixels = null;
         prevSig = null;
+        footer = null;
         strips.clear();
         handler.postDelayed(this::longShot, 400);
     }
@@ -368,6 +374,7 @@ public class ShotService extends AccessibilityService
             prevPixels = px;
             prevSig = sig;
             prevStart = 0;
+            lastEnd = h;
             frames = 1;
             handler.post(this::scrollThenShoot);
             return;
@@ -380,11 +387,26 @@ public class ShotService extends AccessibilityService
             return;
         }
         int top = StitchMath.fixedTop(prevSig, sig, h, d);
+        int bottom = StitchMath.fixedBottom(prevSig, sig, h);
+        // Löst sich die klebende Leiste und scrollt mit, ist der Inhalt darüber vollständig.
+        // Ab dort (z. B. „Übungen“) wird nichts mehr gebraucht.
+        int released = footer == null ? -1 : StitchMath.find(footer, sig, top, footerTop - h / 100);
         addStrip(prevPixels, prevStart, top + d);
         prevPixels = px;
         prevSig = sig;
         prevStart = top;
         frames++;
+        if (released >= 0) {
+            lastEnd = released;
+            longFinish();
+            return;
+        }
+        if (footer == null && bottom <= h - h / 12) {
+            footerTop = bottom;
+            footer = StitchMath.rows(sig, bottom, bottom + h / 12);
+        }
+        // Am Seitenende: das letzte Bild endet über den klebenden Leisten („Start“).
+        lastEnd = footer != null ? bottom : h;
         if (frames >= MAX_FRAMES || rows + h > MAX_ROWS) {
             longFinish();
         } else {
@@ -441,7 +463,7 @@ public class ShotService extends AccessibilityService
     /** Fügt die Streifen zu einem Bild zusammen und speichert es. Läuft im Hintergrund. */
     private void longFinish() {
         if (prevPixels == null) return;
-        addStrip(prevPixels, prevStart, frameH);
+        addStrip(prevPixels, prevStart, Math.max(prevStart + 1, lastEnd));
         prevPixels = null;
         prevSig = null;
         int count = frames;

@@ -116,6 +116,47 @@ final class StitchMath {
     }
 
     /**
+     * Oberkante der unten fest klebenden Leiste in b (z. B. „Übungen“ und „Start“):
+     * die Zeilen ganz unten, die in a und b an derselben Stelle gleich aussehen.
+     * Leere Zeilen über der Leiste zählen nicht dazu.
+     */
+    static int fixedBottom(int[] a, int[] b, int h) {
+        int y = h;
+        while (y > h / 2 && rowsMatch(a, y - 1, b, y - 1)) y--;
+        while (y < h && !informative(b, y)) y++;
+        return y;
+    }
+
+    /** Signaturzeilen [from, to) als Vorlage, z. B. den Anfang der klebenden Leiste. */
+    static int[] rows(int[] sig, int from, int to) {
+        int[] out = new int[(to - from) * COLS];
+        System.arraycopy(sig, from * COLS, out, 0, out.length);
+        return out;
+    }
+
+    /**
+     * Sucht die Vorlage in b zwischen den Zeilen from und to.
+     * Liefert die Zeile, an der sie beginnt, oder -1.
+     */
+    static int find(int[] template, int[] b, int from, int to) {
+        int n = template.length / COLS;
+        int best = -1;
+        double bestScore = 0.9;
+        for (int y = Math.max(0, from); y < to; y++) {
+            int match = 0;
+            for (int r = 0; r < n; r++) {
+                if (rowsMatch(template, r, b, y + r)) match++;
+            }
+            double score = (double) match / n;
+            if (score > bestScore) {
+                bestScore = score;
+                best = y;
+            }
+        }
+        return best;
+    }
+
+    /**
      * Übermalt den Scrollbalken am rechten Rand mit der Farbe links daneben,
      * damit er im langen Bild nicht als Striche auftaucht.
      */

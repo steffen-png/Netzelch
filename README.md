@@ -56,8 +56,9 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
 - Lange drücken: **langer Screenshot**. Die App wischt selbst Stück für Stück nach oben, nimmt jeweils
   auf und setzt alles zu einem Bild zusammen (`…_lang.png`). Sie hört am Seitenende auf, spätestens nach
   25 Bildern. Den Bildschirm berühren bricht ab und speichert das bisherige Stück.
-  Fest stehende Elemente (Statusleiste, schwebende Knöpfe oben, klebende Leisten unten wie „Übungen“
-  und „Start“) erscheinen nur einmal. Der Scrollbalken wird übermalt.
+  Statusleiste und schwebende Knöpfe oben erscheinen nur einmal, der Scrollbalken wird übermalt.
+  Unten klebende Leisten („Übungen“, „Start“) kommen nicht ins Bild: Es endet direkt über ihnen.
+  Löst sich die „Übungen“-Leiste beim Scrollen und wandert nach oben, ist die Aufnahme fertig.
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert).
 - Gespeichert als PNG in **Bilder/Trainingsapp**, Dateiname z. B. `Strava_2026-11-30_18-05-12.png`.
 - „Trainingsapp wählen“: Der Knopf erscheint nur, solange diese App vorn ist. Sonst erscheint er überall.
