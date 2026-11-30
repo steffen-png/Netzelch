@@ -52,20 +52,21 @@ Die App ist eine Merkhilfe und ersetzt keine Leitlinie oder Ausbildung.
 
 Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Screenshot.
 
-- „Knopf starten“: Android fragt, ob die App den Bildschirm aufnehmen darf („Gesamten Bildschirm“ → „Starten“).
-  Danach öffnet sich die gewählte Trainingsapp und der Knopf schwebt darüber.
 - Tippen: Screenshot. Der Knopf blendet sich dafür kurz aus, das Handy vibriert und der Knopf leuchtet grün.
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert). Lange drücken: die App öffnen.
-- Beenden: in der App „Knopf beenden“, über die Benachrichtigung oder über das Aufnahme-Symbol in der Statusleiste.
 - Gespeichert als PNG in **Bilder/Trainingsapp**, Dateiname z. B. `Strava_2026-11-30_18-05-12.png`.
+- „Trainingsapp wählen“: Der Knopf erscheint nur, solange diese App vorn ist. Sonst erscheint er überall.
 - Die App zeigt die gespeicherten Screenshots als Vorschau. Tippen öffnet ein Bild, lange drücken teilt oder löscht es.
 
-Einmalig einrichten: In der App bei Schritt 1 „Erlauben“ tippen und „Über anderen Apps einblenden“ einschalten.
+Einrichtung (einmalig): App öffnen → „Einstellungen öffnen“ → unter Bedienungshilfen „Screenshot-Knopf“
+einschalten. Android schützt Bedienungshilfen von Apps, die nicht aus dem Play Store kommen. Ist der
+Schalter gesperrt, in der App „App-Info öffnen“ → ⋮ → „Eingeschränkte Einstellungen zulassen“ tippen.
 
-Warum nicht als Bedienungshilfe? Google Play Protect blockiert die Installation von Apps außerhalb des
-Play Stores, die eine Bedienungshilfe enthalten. Die Bildschirmaufnahme-Schnittstelle ist davon nicht
-betroffen. Dafür fragt Android bei jedem Start nach.
+Blockiert Google Play Protect die Installation (bei Apps mit Bedienungshilfe außerhalb des Play Stores
+üblich): Play Store → Profilbild → Play Protect → Zahnrad → „Apps mit Play Protect scannen“ kurz
+ausschalten, installieren, danach wieder einschalten. Das gilt auch für Updates.
 
-Die App braucht Android 11 oder neuer. Ins Internet geht sie nur für die Update-Prüfung.
+Die App braucht Android 11 oder neuer. Sie liest keine Bildschirminhalte aus. Ins Internet geht sie
+nur für die Update-Prüfung.
 
 Download: https://github.com/steffen-png/Netzelch/releases/download/screenshot/Screenshot.apk
