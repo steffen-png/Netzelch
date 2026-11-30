@@ -62,6 +62,9 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   Text und hört auf, sobald sie nicht mehr unten klebt, sondern nach oben wandert.
   Die Meldung am Ende nennt den Grund (Übungen erreicht, Seitenende, Höchstlänge …).
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert).
+- Upload-Status am Knopf (oben rechts): orange Zahl = so viele Bilder warten bzw. werden hochgeladen
+  (blinkt beim Hochladen), grau = wartet auf Internet, rot „!“ = Fehler (Details in der App),
+  grüner Haken = alles in Drive.
 - Gespeichert als PNG in **Bilder/Trainingsapp**. Dateiname ist das Datum aus der Kopfzeile der Trainingsapp,
   z. B. „30. November 2026“ → `2026-11-30.png` (bei mehreren `2026-11-30 (1).png` …). Weiter unten auf der Seite
   gilt das zuletzt gesehene Datum. Ohne Datum: App-Name und Uhrzeit.

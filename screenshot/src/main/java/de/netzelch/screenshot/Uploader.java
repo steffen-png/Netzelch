@@ -40,6 +40,9 @@ final class Uploader {
     static final String KEY_PENDING = "drivePending";
     static final String KEY_STATUS = "driveStatus";
     static final String KEY_DELETE = "driveDelete";
+    /** Zustand für die Anzeige am Knopf: uploading, waiting, error oder done. */
+    static final String KEY_STATE = "driveState";
+    static final String KEY_STATE_AT = "driveStateAt";
     private static final int JOB_ID = 1;
 
     private Uploader() {}
@@ -123,6 +126,11 @@ final class Uploader {
     static void restart(Context c) {
         c.getSystemService(JobScheduler.class).cancel(JOB_ID);
         schedule(c);
+    }
+
+    static void state(Context c, String state) {
+        prefs(c).edit().putString(KEY_STATE, state)
+                .putLong(KEY_STATE_AT, System.currentTimeMillis()).apply();
     }
 
     static void status(Context c, String text) {

@@ -25,6 +25,7 @@ public class UploadJob extends JobService {
                 Set<String> pending = Uploader.pending(this);
                 if (pending.isEmpty()) break;
                 String uri = pending.iterator().next();
+                Uploader.state(this, "uploading");
                 Uploader.Result r = Uploader.upload(this, Uri.parse(uri));
                 Uploader.status(this, time + " " + r.message);
                 if (r.ok) {
@@ -40,9 +41,11 @@ public class UploadJob extends JobService {
                     // Netzfehler: später erneut. Andere Fehler (z. B. falscher Schlüssel): auch
                     // später erneut, damit nach dem Beheben nichts verloren geht.
                     retry = true;
+                    Uploader.state(this, r.retry ? "waiting" : "error");
                     break;
                 }
             }
+            if (!retry && !stopped && Uploader.pending(this).isEmpty()) Uploader.state(this, "done");
             jobFinished(params, retry);
         }).start();
         return true;

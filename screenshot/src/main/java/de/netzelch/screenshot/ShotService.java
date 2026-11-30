@@ -91,6 +91,11 @@ public class ShotService extends AccessibilityService
     private SharedPreferences prefs;
     private WindowManager wm;
     private ImageView button;
+    /** Fenster des Knopfs: der Knopf selbst und das Abzeichen für den Upload-Status. */
+    private android.widget.FrameLayout root;
+    private android.widget.TextView badge;
+    private android.animation.ObjectAnimator pulse;
+    private final Runnable badgeRefresh = this::updateBadge;
     private WindowManager.LayoutParams lp;
     private boolean attached;
     private boolean busy;
@@ -125,6 +130,7 @@ public class ShotService extends AccessibilityService
         wm = getSystemService(WindowManager.class);
         createButton();
         updateVisibility();
+        updateBadge();
     }
 
     @Override
@@ -147,6 +153,9 @@ public class ShotService extends AccessibilityService
     @Override
     public void onSharedPreferenceChanged(SharedPreferences p, String key) {
         if (KEY_ENABLED.equals(key) || KEY_TARGET.equals(key)) updateVisibility();
+        if (Uploader.KEY_PENDING.equals(key) || Uploader.KEY_STATE.equals(key)) {
+            handler.post(this::updateBadge);
+        }
     }
 
     @Override
@@ -154,7 +163,7 @@ public class ShotService extends AccessibilityService
         super.onConfigurationChanged(newConfig);
         if (attached) {
             clamp();
-            wm.updateViewLayout(button, lp);
+            wm.updateViewLayout(root, lp);
         }
     }
 
@@ -162,7 +171,7 @@ public class ShotService extends AccessibilityService
     public void onDestroy() {
         running = false;
         if (prefs != null) prefs.unregisterOnSharedPreferenceChangeListener(this);
-        if (attached) wm.removeView(button);
+        if (attached) wm.removeView(root);
         attached = false;
         saver.shutdown();
         super.onDestroy();
@@ -179,6 +188,26 @@ public class ShotService extends AccessibilityService
         button.setPadding(pad, pad, pad, pad);
         button.setContentDescription("Screenshot aufnehmen");
         setColor(IDLE);
+
+        // Fenster etwas größer als der Knopf: oben rechts sitzt das Upload-Abzeichen.
+        int badgeSize = dp(22);
+        int outer = size + dp(8);
+        root = new android.widget.FrameLayout(this);
+        root.addView(button, new android.widget.FrameLayout.LayoutParams(size, size,
+                Gravity.BOTTOM | Gravity.START));
+        badge = new android.widget.TextView(this);
+        badge.setGravity(Gravity.CENTER);
+        badge.setTextColor(Color.WHITE);
+        badge.setTextSize(11);
+        badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        badge.setVisibility(View.GONE);
+        root.addView(badge, new android.widget.FrameLayout.LayoutParams(badgeSize, badgeSize,
+                Gravity.TOP | Gravity.END));
+        pulse = android.animation.ObjectAnimator.ofFloat(badge, "alpha", 1f, 0.35f);
+        pulse.setDuration(600);
+        pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        size = outer;
 
         lp = new WindowManager.LayoutParams(size, size,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -201,10 +230,10 @@ public class ShotService extends AccessibilityService
                 && (target.isEmpty() || target.equals(foreground));
         if (show && !attached) {
             clamp();
-            wm.addView(button, lp);
+            wm.addView(root, lp);
             attached = true;
         } else if (!show && attached) {
-            wm.removeView(button);
+            wm.removeView(root);
             attached = false;
         }
     }
@@ -242,7 +271,7 @@ public class ShotService extends AccessibilityService
                         lp.x = startX + Math.round(dx);
                         lp.y = startY + Math.round(dy);
                         clamp();
-                        wm.updateViewLayout(button, lp);
+                        wm.updateViewLayout(root, lp);
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -267,7 +296,7 @@ public class ShotService extends AccessibilityService
         if (busy) return;
         busy = true;
         // Knopf ausblenden, damit er nicht mit auf dem Bild ist.
-        button.setVisibility(View.INVISIBLE);
+        root.setVisibility(View.INVISIBLE);
         String app = foreground;
         String date = findDate();
         handler.postDelayed(() -> takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(),
@@ -280,7 +309,7 @@ public class ShotService extends AccessibilityService
                             bitmap = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
                             if (hw != null) hw.recycle();
                         }
-                        button.setVisibility(View.VISIBLE);
+                        root.setVisibility(View.VISIBLE);
                         if (bitmap == null) {
                             failed("Screenshot konnte nicht gelesen werden.");
                             return;
@@ -292,7 +321,7 @@ public class ShotService extends AccessibilityService
 
                     @Override
                     public void onFailure(int code) {
-                        button.setVisibility(View.VISIBLE);
+                        root.setVisibility(View.VISIBLE);
                         failed(code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
                                 ? "Bitte eine Sekunde warten."
                                 : "Screenshot nicht möglich (Fehler " + code + ").");
@@ -696,6 +725,57 @@ public class ShotService extends AccessibilityService
             return l.isEmpty() ? "Screenshot" : l;
         } catch (PackageManager.NameNotFoundException e) {
             return "Screenshot";
+        }
+    }
+
+    /**
+     * Upload-Status am Knopf: orange Zahl = wartet/lädt hoch (blinkt beim Hochladen),
+     * grau = wartet auf Internet, rot „!“ = Fehler (Details in der App), grüner Haken =
+     * alles hochgeladen (verschwindet nach ein paar Sekunden).
+     */
+    private void updateBadge() {
+        if (badge == null) return;
+        handler.removeCallbacks(badgeRefresh);
+        int count = Uploader.pending(this).size();
+        String state = prefs.getString(Uploader.KEY_STATE, "");
+        long age = System.currentTimeMillis() - prefs.getLong(Uploader.KEY_STATE_AT, 0);
+        String text = null;
+        int color = 0;
+        boolean blink = false;
+        if (count > 0) {
+            text = count > 99 ? "99+" : String.valueOf(count);
+            if ("error".equals(state)) {
+                text = "!";
+                color = ERROR;
+            } else if ("waiting".equals(state)) {
+                color = Color.rgb(0x6B, 0x72, 0x80);
+            } else {
+                color = Color.rgb(0xE8, 0x8B, 0x1A);
+                blink = "uploading".equals(state);
+            }
+        } else if ("done".equals(state) && age < 4000) {
+            text = "✓";
+            color = OK;
+            handler.postDelayed(badgeRefresh, 4000 - age);
+        }
+        if (text == null) {
+            pulse.cancel();
+            badge.setAlpha(1f);
+            badge.setVisibility(View.GONE);
+            return;
+        }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(color);
+        bg.setStroke(dp(1), Color.WHITE);
+        badge.setBackground(bg);
+        badge.setText(text);
+        badge.setVisibility(View.VISIBLE);
+        if (blink && !pulse.isRunning()) {
+            pulse.start();
+        } else if (!blink) {
+            pulse.cancel();
+            badge.setAlpha(1f);
         }
     }
 
