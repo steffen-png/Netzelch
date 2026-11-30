@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
 
         TextView title = text("Screenshot-Knopf", 24, true);
         root.addView(title);
-        TextView sub = text("Tippen: Screenshot · Ziehen: verschieben · Lange drücken: diese App öffnen",
+        TextView sub = text("Tippen: Screenshot · Lange drücken: langer Screenshot · Ziehen: verschieben",
                 13, false);
         sub.setTextColor(MUTED);
         sub.setPadding(0, dp(4), 0, dp(8));

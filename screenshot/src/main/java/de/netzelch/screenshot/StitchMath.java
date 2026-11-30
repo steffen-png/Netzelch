@@ -1,0 +1,145 @@
+package de.netzelch.screenshot;
+
+/**
+ * Rechenkern für lange Screenshots, ohne Android-Abhängigkeiten (am PC testbar).
+ *
+ * Jede Bildschirmzeile wird zu einer kurzen Signatur (Helligkeit in {@link #COLS} Spalten).
+ * Daraus ergibt sich, um wie viele Zeilen der Inhalt zwischen zwei Aufnahmen nach oben
+ * gewandert ist, und wie hoch die oben fest stehenden Elemente sind (Statusleiste,
+ * schwebende Knöpfe). Unten fest klebende Leisten stören nicht, weil zum Vergleich nur
+ * der mittlere Bereich dient und jede neuere Aufnahme die ältere überdeckt.
+ */
+final class StitchMath {
+
+    static final int COLS = 64;
+
+    /** Bereich, der zum Vergleichen benutzt wird (Anteil der Bildhöhe). */
+    private static final double SAFE_TOP = 0.15, SAFE_BOTTOM = 0.72;
+    /** Mittlere Helligkeitsabweichung pro Spalte, bis zu der zwei Zeilen gleich sind. */
+    private static final int ROW_TOLERANCE = 8;
+    /** Zeilen mit weniger Kontrast gelten als leerer Hintergrund. */
+    private static final int MIN_CONTRAST = 12;
+
+    private StitchMath() {}
+
+    /** Signatur aller Zeilen. Der rechte Rand (Scrollbalken) wird ignoriert. */
+    static int[] signature(int[] argb, int w, int h) {
+        int usable = (int) (w * 0.96);
+        int[] sig = new int[h * COLS];
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int c = 0; c < COLS; c++) {
+                int x0 = c * usable / COLS, x1 = (c + 1) * usable / COLS;
+                int sum = 0;
+                for (int x = x0; x < x1; x++) {
+                    int p = argb[row + x];
+                    sum += (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 150 + (p & 0xFF) * 29) >> 8;
+                }
+                sig[y * COLS + c] = sum / Math.max(1, x1 - x0);
+            }
+        }
+        return sig;
+    }
+
+    static boolean informative(int[] s, int y) {
+        int min = 255, max = 0;
+        for (int c = 0; c < COLS; c++) {
+            int v = s[y * COLS + c];
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+        return max - min >= MIN_CONTRAST;
+    }
+
+    static boolean rowsMatch(int[] a, int ya, int[] b, int yb) {
+        int limit = ROW_TOLERANCE * COLS, sum = 0;
+        int ia = ya * COLS, ib = yb * COLS;
+        for (int c = 0; c < COLS; c++) {
+            sum += Math.abs(a[ia + c] - b[ib + c]);
+            if (sum > limit) return false;
+        }
+        return true;
+    }
+
+    /** Anteil übereinstimmender Inhaltszeilen bei Verschiebung d, oder -1 bei zu wenig Daten. */
+    static double score(int[] a, int[] b, int h, int d) {
+        int top = (int) (h * SAFE_TOP), bottom = (int) (h * SAFE_BOTTOM);
+        int count = 0, match = 0;
+        for (int y = top; y + d < bottom; y++) {
+            if (!informative(b, y) && !informative(a, y + d)) continue;
+            count++;
+            if (rowsMatch(a, y + d, b, y)) match++;
+        }
+        return count < Math.max(30, h / 60) ? -1 : (double) match / count;
+    }
+
+    /**
+     * Um wie viele Zeilen der Inhalt von a nach b nach oben gewandert ist.
+     * 0 = nichts hat sich bewegt (Seitenende), -1 = keine sichere Übereinstimmung.
+     */
+    static int findShift(int[] a, int[] b, int h) {
+        if (score(a, b, h, 0) >= 0.95) return 0;
+        int maxShift = (int) (h * (SAFE_BOTTOM - SAFE_TOP)) - Math.max(30, h / 60);
+        int best = -1;
+        double bestScore = 0;
+        for (int d = 1; d <= maxShift; d++) {
+            double s = score(a, b, h, d);
+            if (s > bestScore + 1e-9) {
+                bestScore = s;
+                best = d;
+            }
+        }
+        return bestScore >= 0.7 ? best : -1;
+    }
+
+    /**
+     * Höhe der oben fest stehenden Elemente in b (Statusleiste, schwebende Knöpfe).
+     * Eine Zeile gehört dazu, wenn sie nicht zum verschobenen Inhalt von a passt, die
+     * abweichenden Stellen aber in a an derselben Bildschirmposition genauso aussehen.
+     * So stören leicht versetzt gezeichnete Textkanten nicht.
+     */
+    static int fixedTop(int[] a, int[] b, int h, int d) {
+        int limit = Math.min((int) (h * 0.3), (int) (h * SAFE_BOTTOM) - d);
+        int last = -1;
+        for (int y = 0; y < limit; y++) {
+            int differ = 0, fixed = 0;
+            for (int c = 0; c < COLS; c++) {
+                int v = b[y * COLS + c];
+                if (Math.abs(v - a[(y + d) * COLS + c]) > 2 * ROW_TOLERANCE) {
+                    differ++;
+                    if (Math.abs(v - a[y * COLS + c]) <= ROW_TOLERANCE) fixed++;
+                }
+            }
+            if (differ >= 2 && fixed * 10 >= differ * 6) last = y;
+        }
+        return Math.min(last + 1 + h / 200, h - d);
+    }
+
+    /**
+     * Übermalt den Scrollbalken am rechten Rand mit der Farbe links daneben,
+     * damit er im langen Bild nicht als Striche auftaucht.
+     */
+    static void eraseScrollbar(int[] argb, int w, int h) {
+        int band = Math.max(4, w / 40);
+        int ref = w - band - 3;
+        int minRun = h / 20;
+        for (int x = w - band; x < w; x++) {
+            int run = 0;
+            for (int y = 0; y <= h; y++) {
+                boolean thumb = y < h && luma(argb[y * w + x]) - luma(argb[y * w + ref]) >= 50;
+                if (thumb) {
+                    run++;
+                } else {
+                    if (run >= minRun) {
+                        for (int yy = y - run; yy < y; yy++) argb[yy * w + x] = argb[yy * w + ref];
+                    }
+                    run = 0;
+                }
+            }
+        }
+    }
+
+    private static int luma(int p) {
+        return (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 150 + (p & 0xFF) * 29) >> 8;
+    }
+}

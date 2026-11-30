@@ -1,6 +1,7 @@
 package de.netzelch.screenshot;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -10,6 +11,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Path;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
@@ -35,9 +38,11 @@ import android.widget.Toast;
 
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -46,7 +51,8 @@ import java.util.concurrent.Executors;
 
 /**
  * Bedienungshilfe, die einen schwebenden Kamera-Knopf anzeigt.
- * Tippen: Screenshot speichern · Ziehen: verschieben · Lange drücken: App öffnen.
+ * Tippen: Screenshot speichern · Lange drücken: langer Screenshot (scrollt selbst) ·
+ * Ziehen: verschieben.
  * Ist eine Trainingsapp gewählt, erscheint der Knopf nur, solange diese App vorn ist.
  */
 public class ShotService extends AccessibilityService
@@ -64,6 +70,12 @@ public class ShotService extends AccessibilityService
     private static final int OK = Color.rgb(0x2E, 0x8B, 0x3E);
     private static final int ERROR = Color.rgb(0xD6, 0x28, 0x39);
 
+    /** Langer Screenshot: höchstens so viele Aufnahmen bzw. Bildzeilen. */
+    private static final int MAX_FRAMES = 25;
+    private static final int MAX_ROWS = 24000;
+    /** Android erlaubt etwa einen Screenshot pro Sekunde. */
+    private static final long SHOT_INTERVAL_MS = 1100;
+
     /** Gesetzt, solange der Dienst läuft. Die App zeigt damit den Status an. */
     static volatile boolean running;
 
@@ -79,6 +91,14 @@ public class ShotService extends AccessibilityService
     private boolean attached;
     private boolean busy;
     private String foreground = "";
+
+    // Zustand des langen Screenshots
+    private boolean longRunning;
+    private long lastShot;
+    private int frameW, frameH, frames, rows;
+    private int[] prevPixels, prevSig;
+    private int prevStart;
+    private final List<Bitmap> strips = new ArrayList<>();
 
     @Override
     protected void onServiceConnected() {
@@ -160,7 +180,7 @@ public class ShotService extends AccessibilityService
     private void updateVisibility() {
         if (button == null) return;
         String target = prefs.getString(KEY_TARGET, "");
-        boolean show = prefs.getBoolean(KEY_ENABLED, true)
+        boolean show = !longRunning && prefs.getBoolean(KEY_ENABLED, true)
                 && (target.isEmpty() || target.equals(foreground));
         if (show && !attached) {
             clamp();
@@ -180,10 +200,7 @@ public class ShotService extends AccessibilityService
 
         private final Runnable longPress = () -> {
             longPressed = true;
-            vibrate(40);
-            Intent i = new Intent(ShotService.this, MainActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
+            startLong();
         };
 
         @Override
@@ -252,7 +269,7 @@ public class ShotService extends AccessibilityService
                         }
                         vibrate(25);
                         flash(OK);
-                        saver.execute(() -> save(bitmap, app));
+                        saver.execute(() -> save(bitmap, app, ""));
                     }
 
                     @Override
@@ -265,10 +282,206 @@ public class ShotService extends AccessibilityService
                 }), 150);
     }
 
+    /** Macht einen Screenshot und liefert ihn als normales Bitmap, oder null mit Fehlercode. */
+    private void grab(java.util.function.Consumer<Bitmap> ok, java.util.function.IntConsumer fail) {
+        long wait = lastShot + SHOT_INTERVAL_MS - android.os.SystemClock.uptimeMillis();
+        if (wait > 0) {
+            handler.postDelayed(() -> grab(ok, fail), wait);
+            return;
+        }
+        lastShot = android.os.SystemClock.uptimeMillis();
+        takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+            @Override
+            public void onSuccess(ScreenshotResult result) {
+                Bitmap bitmap;
+                try (HardwareBuffer buffer = result.getHardwareBuffer()) {
+                    Bitmap hw = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                    bitmap = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
+                    if (hw != null) hw.recycle();
+                }
+                if (bitmap == null) fail.accept(-1);
+                else ok.accept(bitmap);
+            }
+
+            @Override
+            public void onFailure(int code) {
+                if (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                    lastShot = android.os.SystemClock.uptimeMillis();
+                    grab(ok, fail);
+                } else {
+                    fail.accept(code);
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------------------ Langer Screenshot
+
+    /**
+     * Langer Screenshot: aufnehmen, ein Stück nach oben wischen, wieder aufnehmen …
+     * bis sich nichts mehr bewegt. Berühren des Bildschirms bricht ab und speichert.
+     */
+    private void startLong() {
+        if (busy) return;
+        busy = true;
+        longRunning = true;
+        vibrate(40);
+        // Knopf ganz entfernen: Er wäre sonst im Bild und würde die Wischgesten abfangen.
+        updateVisibility();
+        frames = 0;
+        rows = 0;
+        prevPixels = null;
+        prevSig = null;
+        strips.clear();
+        handler.postDelayed(this::longShot, 400);
+    }
+
+    private void longShot() {
+        grab(bitmap -> saver.execute(() -> longFrame(bitmap)),
+                code -> {
+                    if (frames == 0) {
+                        longRunning = false;
+                        updateVisibility();
+                        failed("Screenshot nicht möglich (Fehler " + code + ").");
+                    } else {
+                        saver.execute(this::longFinish);
+                    }
+                });
+    }
+
+    /** Verarbeitet eine Aufnahme. Läuft im Hintergrund. */
+    private void longFrame(Bitmap bitmap) {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        int[] px = new int[w * h];
+        bitmap.getPixels(px, 0, w, 0, 0, w, h);
+        bitmap.recycle();
+        int[] sig = StitchMath.signature(px, w, h);
+        StitchMath.eraseScrollbar(px, w, h);
+
+        if (prevPixels == null || w != frameW || h != frameH) {
+            if (prevPixels != null) {
+                longFinish();
+                return;
+            }
+            frameW = w;
+            frameH = h;
+            prevPixels = px;
+            prevSig = sig;
+            prevStart = 0;
+            frames = 1;
+            handler.post(this::scrollThenShoot);
+            return;
+        }
+
+        int d = StitchMath.findShift(prevSig, sig, h);
+        if (d <= 0) {
+            // 0: Seitenende erreicht. -1: Bild passt nicht (z. B. Seite gewechselt).
+            longFinish();
+            return;
+        }
+        int top = StitchMath.fixedTop(prevSig, sig, h, d);
+        addStrip(prevPixels, prevStart, top + d);
+        prevPixels = px;
+        prevSig = sig;
+        prevStart = top;
+        frames++;
+        if (frames >= MAX_FRAMES || rows + h > MAX_ROWS) {
+            longFinish();
+        } else {
+            handler.post(this::scrollThenShoot);
+        }
+    }
+
+    private void addStrip(int[] px, int from, int to) {
+        if (to <= from) return;
+        strips.add(Bitmap.createBitmap(px, from * frameW, frameW, frameW, to - from,
+                Bitmap.Config.ARGB_8888));
+        rows += to - from;
+    }
+
+    /** Wischt ein Stück nach oben und hält kurz still, damit die Seite nicht weiterrollt. */
+    private void scrollThenShoot() {
+        Rect s = screen();
+        float x = s.width() / 2f;
+        float y0 = s.height() * 0.62f, y1 = s.height() * 0.30f;
+        Path move = new Path();
+        move.moveTo(x, y0);
+        move.lineTo(x, y1);
+        GestureDescription.StrokeDescription swipe =
+                new GestureDescription.StrokeDescription(move, 0, 500, true);
+        Runnable cancelled = () -> saver.execute(this::longFinish);
+        dispatchGesture(new GestureDescription.Builder().addStroke(swipe).build(),
+                new GestureResultCallback() {
+                    @Override
+                    public void onCompleted(GestureDescription g) {
+                        Path hold = new Path();
+                        hold.moveTo(x, y1);
+                        GestureDescription.StrokeDescription still = swipe.continueStroke(hold, 0, 200, false);
+                        dispatchGesture(new GestureDescription.Builder().addStroke(still).build(),
+                                new GestureResultCallback() {
+                                    @Override
+                                    public void onCompleted(GestureDescription g2) {
+                                        handler.postDelayed(ShotService.this::longShot, 450);
+                                    }
+
+                                    @Override
+                                    public void onCancelled(GestureDescription g2) {
+                                        cancelled.run();
+                                    }
+                                }, handler);
+                    }
+
+                    @Override
+                    public void onCancelled(GestureDescription g) {
+                        cancelled.run();
+                    }
+                }, handler);
+    }
+
+    /** Fügt die Streifen zu einem Bild zusammen und speichert es. Läuft im Hintergrund. */
+    private void longFinish() {
+        if (prevPixels == null) return;
+        addStrip(prevPixels, prevStart, frameH);
+        prevPixels = null;
+        prevSig = null;
+        int count = frames;
+        Bitmap result = null;
+        try {
+            result = Bitmap.createBitmap(frameW, rows, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(result);
+            int y = 0;
+            for (Bitmap strip : strips) {
+                canvas.drawBitmap(strip, 0, y, null);
+                y += strip.getHeight();
+            }
+        } catch (OutOfMemoryError e) {
+            result = null;
+        }
+        for (Bitmap strip : strips) strip.recycle();
+        strips.clear();
+
+        Bitmap image = result;
+        handler.post(() -> {
+            longRunning = false;
+            updateVisibility();
+            if (image == null) {
+                failed("Zu wenig Speicher für das lange Bild.");
+            } else {
+                vibrate(25);
+                handler.postDelayed(() -> vibrate(25), 150);
+                flash(OK);
+                Toast.makeText(this, "Langer Screenshot aus " + count + " Bildern gespeichert.",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        if (image != null) save(image, foreground, "_lang");
+    }
+
     /** Speichert als PNG in Bilder/Trainingsapp. Läuft im Hintergrund. */
-    private void save(Bitmap bitmap, String pkg) {
+    private void save(Bitmap bitmap, String pkg, String suffix) {
         String name = label(pkg) + "_"
-                + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(new Date());
+                + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(new Date())
+                + suffix;
         ContentResolver cr = getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
