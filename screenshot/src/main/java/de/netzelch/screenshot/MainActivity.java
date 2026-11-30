@@ -71,6 +71,8 @@ public class MainActivity extends Activity {
         if (Uploader.KEY_STATUS.equals(key) || Uploader.KEY_PENDING.equals(key)) {
             runOnUiThread(this::refreshDrive);
         }
+        // Hochgeladene Bilder können gelöscht worden sein: Vorschau neu laden.
+        if (Uploader.KEY_PENDING.equals(key)) runOnUiThread(this::loadGallery);
     };
     private int latestVersion = -1;
 
@@ -314,6 +316,15 @@ public class MainActivity extends Activity {
         auto.setChecked(prefs.getBoolean(Uploader.KEY_AUTO, false));
         auto.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean(Uploader.KEY_AUTO, on).apply());
         card.addView(auto);
+
+        Switch delete = new Switch(this);
+        delete.setText("Nach dem Hochladen vom Handy löschen");
+        delete.setTextColor(Color.WHITE);
+        delete.setTextSize(16);
+        delete.setPadding(0, dp(6), 0, dp(6));
+        delete.setChecked(prefs.getBoolean(Uploader.KEY_DELETE, true));
+        delete.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean(Uploader.KEY_DELETE, on).apply());
+        card.addView(delete);
 
         card.addView(button("Bisherige Screenshots hochladen", v -> {
             if (!Uploader.configured(this)) {

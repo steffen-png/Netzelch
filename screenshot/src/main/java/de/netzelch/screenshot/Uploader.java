@@ -39,6 +39,7 @@ final class Uploader {
     static final String KEY_AUTO = "driveAuto";
     static final String KEY_PENDING = "drivePending";
     static final String KEY_STATUS = "driveStatus";
+    static final String KEY_DELETE = "driveDelete";
     private static final int JOB_ID = 1;
 
     private Uploader() {}

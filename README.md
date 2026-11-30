@@ -71,7 +71,8 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
 **Google Drive:** Die App lädt Screenshots über ein kleines Google-Apps-Skript in deinem eigenen Konto in den
 Drive-Ordner „Trainingsapp“ hoch. Einrichten in der App unter „Google Drive“: Skript kopieren, auf
 script.google.com als Web-App bereitstellen (Ausführen als: Ich, Zugriff: Jeder), die URL eintragen, „Testen“.
-Ohne Internet wartet der Upload und läuft später von selbst. Ein geheimer Schlüssel im Skript sorgt dafür,
+Ohne Internet wartet der Upload und läuft später von selbst. Nach erfolgreichem Upload wird das Bild auf dem
+Handy gelöscht (abschaltbar: „Nach dem Hochladen vom Handy löschen“). Ein geheimer Schlüssel im Skript sorgt dafür,
 dass nur diese App hochladen kann.
 
 Einrichtung (einmalig): App öffnen → „Einstellungen öffnen“ → unter Bedienungshilfen „Screenshot-Knopf“

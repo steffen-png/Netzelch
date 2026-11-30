@@ -29,6 +29,13 @@ public class UploadJob extends JobService {
                 Uploader.status(this, time + " " + r.message);
                 if (r.ok) {
                     Uploader.remove(this, uri);
+                    // Liegt das Bild sicher in Drive, wird es auf dem Handy gelöscht.
+                    if (Uploader.prefs(this).getBoolean(Uploader.KEY_DELETE, true)) {
+                        try {
+                            getContentResolver().delete(Uri.parse(uri), null, null);
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
                 } else {
                     // Netzfehler: später erneut. Andere Fehler (z. B. falscher Schlüssel): auch
                     // später erneut, damit nach dem Beheben nichts verloren geht.
