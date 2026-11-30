@@ -3,6 +3,8 @@ package de.netzelch.screenshot;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentUris;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -23,12 +25,17 @@ import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityManager;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -58,6 +65,13 @@ public class MainActivity extends Activity {
     private View restrictedHelp;
     private Switch enabledSwitch;
     private LinearLayout grid;
+    private TextView driveStatus;
+    private final List<Uri> shownUris = new ArrayList<>();
+    private final SharedPreferences.OnSharedPreferenceChangeListener driveListener = (p, key) -> {
+        if (Uploader.KEY_STATUS.equals(key) || Uploader.KEY_PENDING.equals(key)) {
+            runOnUiThread(this::refreshDrive);
+        }
+    };
     private int latestVersion = -1;
 
     @Override
@@ -80,6 +94,7 @@ public class MainActivity extends Activity {
 
         root.addView(buildServiceCard());
         root.addView(buildButtonCard());
+        root.addView(buildDriveCard());
         root.addView(buildGalleryCard());
         root.addView(buildUpdateCard());
 
@@ -89,7 +104,14 @@ public class MainActivity extends Activity {
         scroll.addView(root);
         setContentView(scroll);
 
+        prefs.registerOnSharedPreferenceChangeListener(driveListener);
         checkForUpdate();
+    }
+
+    @Override
+    protected void onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(driveListener);
+        super.onDestroy();
     }
 
     @Override
@@ -97,6 +119,8 @@ public class MainActivity extends Activity {
         super.onResume();
         refreshService();
         refreshTarget();
+        refreshDrive();
+        Uploader.schedule(this);
         loadGallery();
     }
 
@@ -222,6 +246,98 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------ Google Drive
+
+    private View buildDriveCard() {
+        LinearLayout card = card("Google Drive");
+
+        TextView steps = text("Einmalig einrichten (am besten am Computer, geht auch am Handy):\n"
+                + "1. „Skript kopieren“ tippen und das Skript z. B. per Mail an dich schicken.\n"
+                + "2. script.google.com öffnen → „Neues Projekt“ → alles im Editor durch das "
+                + "Skript ersetzen → Speichern.\n"
+                + "3. „Bereitstellen“ → „Neue Bereitstellung“ → Typ „Web-App“. Ausführen als: Ich. "
+                + "Zugriff: Jeder. → „Bereitstellen“ und den Zugriff auf Drive erlauben.\n"
+                + "4. Die angezeigte Web-App-URL (endet auf /exec) unten einfügen und „Testen“ tippen.\n\n"
+                + "Die Bilder landen im Drive-Ordner „Trainingsapp“. Das Skript läuft in deinem "
+                + "eigenen Google-Konto und nimmt nur Bilder mit dem geheimen Schlüssel an.", 13, false);
+        steps.setTextColor(MUTED);
+        steps.setPadding(0, dp(6), 0, dp(8));
+        card.addView(steps);
+
+        card.addView(button("Skript kopieren", v -> {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            cm.setPrimaryClip(ClipData.newPlainText("Drive-Skript", Uploader.script(this)));
+            Toast.makeText(this, "Skript kopiert.", Toast.LENGTH_SHORT).show();
+        }));
+
+        EditText url = new EditText(this);
+        url.setHint("https://script.google.com/macros/s/…/exec");
+        url.setHintTextColor(MUTED);
+        url.setTextColor(Color.WHITE);
+        url.setTextSize(14);
+        url.setSingleLine(true);
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setText(prefs.getString(Uploader.KEY_URL, ""));
+        url.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                prefs.edit().putString(Uploader.KEY_URL, e.toString().trim()).apply();
+            }
+        });
+        card.addView(url);
+
+        card.addView(button("Testen", v -> {
+            driveStatus.setText("Teste …");
+            new Thread(() -> {
+                Uploader.Result r = Uploader.ping(this);
+                runOnUiThread(() -> {
+                    driveStatus.setText(r.message);
+                    driveStatus.setTextColor(r.ok ? GOOD : WARN);
+                    if (r.ok) Uploader.restart(this);
+                });
+            }).start();
+        }));
+
+        Switch auto = new Switch(this);
+        auto.setText("Neue Screenshots automatisch hochladen");
+        auto.setTextColor(Color.WHITE);
+        auto.setTextSize(16);
+        auto.setPadding(0, dp(10), 0, dp(6));
+        auto.setChecked(prefs.getBoolean(Uploader.KEY_AUTO, false));
+        auto.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean(Uploader.KEY_AUTO, on).apply());
+        card.addView(auto);
+
+        card.addView(button("Bisherige Screenshots hochladen", v -> {
+            if (!Uploader.configured(this)) {
+                Toast.makeText(this, "Bitte zuerst die URL eintragen.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            for (Uri u : shownUris) Uploader.add(this, u);
+            Toast.makeText(this, shownUris.size() + " Bilder vorgemerkt.", Toast.LENGTH_SHORT).show();
+        }));
+
+        driveStatus = text("", 13, false);
+        driveStatus.setPadding(0, dp(8), 0, 0);
+        card.addView(driveStatus);
+        return card;
+    }
+
+    private void refreshDrive() {
+        int waiting = Uploader.pending(this).size();
+        String last = prefs.getString(Uploader.KEY_STATUS, "");
+        String text = (waiting > 0 ? "Wartend: " + waiting + "\n" : "") + (last.isEmpty() ? "" : "Zuletzt: " + last);
+        driveStatus.setText(text.isEmpty() ? (Uploader.configured(this) ? "Eingerichtet." : "Noch nicht eingerichtet.") : text);
+        driveStatus.setTextColor(MUTED);
+    }
+
     // ---------------------------------------------------------------- Galerie
 
     private View buildGalleryCard() {
@@ -265,7 +381,11 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-            runOnUiThread(() -> showGallery(new ArrayList<>(shown), thumbs, total));
+            runOnUiThread(() -> {
+                shownUris.clear();
+                shownUris.addAll(uris);
+                showGallery(new ArrayList<>(shown), thumbs, total);
+            });
         }).start();
     }
 

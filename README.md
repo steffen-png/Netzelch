@@ -60,9 +60,17 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   Unten klebende Leisten („Übungen“, „Start“) kommen nicht ins Bild: Es endet direkt über ihnen.
   Löst sich die „Übungen“-Leiste beim Scrollen und wandert nach oben, ist die Aufnahme fertig.
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert).
-- Gespeichert als PNG in **Bilder/Trainingsapp**, Dateiname z. B. `Strava_2026-11-30_18-05-12.png`.
+- Gespeichert als PNG in **Bilder/Trainingsapp**. Dateiname ist das Datum aus der Kopfzeile der Trainingsapp,
+  z. B. „30. November 2026“ → `2026-11-30.png` (bei mehreren `2026-11-30 (1).png` …). Weiter unten auf der Seite
+  gilt das zuletzt gesehene Datum. Ohne Datum: App-Name und Uhrzeit.
 - „Trainingsapp wählen“: Der Knopf erscheint nur, solange diese App vorn ist. Sonst erscheint er überall.
 - Die App zeigt die gespeicherten Screenshots als Vorschau. Tippen öffnet ein Bild, lange drücken teilt oder löscht es.
+
+**Google Drive:** Die App lädt Screenshots über ein kleines Google-Apps-Skript in deinem eigenen Konto in den
+Drive-Ordner „Trainingsapp“ hoch. Einrichten in der App unter „Google Drive“: Skript kopieren, auf
+script.google.com als Web-App bereitstellen (Ausführen als: Ich, Zugriff: Jeder), die URL eintragen, „Testen“.
+Ohne Internet wartet der Upload und läuft später von selbst. Ein geheimer Schlüssel im Skript sorgt dafür,
+dass nur diese App hochladen kann.
 
 Einrichtung (einmalig): App öffnen → „Einstellungen öffnen“ → unter Bedienungshilfen „Screenshot-Knopf“
 einschalten. Android schützt Bedienungshilfen von Apps, die nicht aus dem Play Store kommen. Ist der
@@ -72,7 +80,7 @@ Blockiert Google Play Protect die Installation (bei Apps mit Bedienungshilfe au�
 üblich): Play Store → Profilbild → Play Protect → Zahnrad → „Apps mit Play Protect scannen“ kurz
 ausschalten, installieren, danach wieder einschalten. Das gilt auch für Updates.
 
-Die App braucht Android 11 oder neuer. Sie liest keine Bildschirminhalte aus. Ins Internet geht sie
-nur für die Update-Prüfung.
+Die App braucht Android 11 oder neuer. Bildschirmtext liest sie nur, um das Datum zu finden. Ins Internet geht
+sie nur für die Update-Prüfung und den Drive-Upload.
 
 Download: https://github.com/steffen-png/Netzelch/releases/download/screenshot/Screenshot.apk

@@ -31,6 +31,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ImageView;
@@ -104,6 +106,11 @@ public class ShotService extends AccessibilityService
     private int[] footer;
     private int footerTop;
     private final List<Bitmap> strips = new ArrayList<>();
+    private String longDate;
+
+    // Zuletzt gefundenes Datum (für Screenshots, auf denen die Kopfzeile fehlt)
+    private String lastDate, lastDatePkg;
+    private long lastDateAt;
 
     @Override
     protected void onServiceConnected() {
@@ -257,6 +264,7 @@ public class ShotService extends AccessibilityService
         // Knopf ausblenden, damit er nicht mit auf dem Bild ist.
         button.setVisibility(View.INVISIBLE);
         String app = foreground;
+        String date = findDate();
         handler.postDelayed(() -> takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(),
                 new TakeScreenshotCallback() {
                     @Override
@@ -274,7 +282,7 @@ public class ShotService extends AccessibilityService
                         }
                         vibrate(25);
                         flash(OK);
-                        saver.execute(() -> save(bitmap, app, ""));
+                        saver.execute(() -> save(bitmap, app, date));
                     }
 
                     @Override
@@ -338,6 +346,7 @@ public class ShotService extends AccessibilityService
         prevPixels = null;
         prevSig = null;
         footer = null;
+        longDate = findDate();
         strips.clear();
         handler.postDelayed(this::longShot, 400);
     }
@@ -423,6 +432,7 @@ public class ShotService extends AccessibilityService
 
     /** Wischt ein Stück nach oben und hält kurz still, damit die Seite nicht weiterrollt. */
     private void scrollThenShoot() {
+        if (longDate == null) longDate = findDate();
         Rect s = screen();
         float x = s.width() / 2f;
         float y0 = s.height() * 0.62f, y1 = s.height() * 0.30f;
@@ -496,14 +506,17 @@ public class ShotService extends AccessibilityService
                         Toast.LENGTH_SHORT).show();
             }
         });
-        if (image != null) save(image, foreground, "_lang");
+        if (image != null) save(image, foreground, longDate);
     }
 
     /** Speichert als PNG in Bilder/Trainingsapp. Läuft im Hintergrund. */
-    private void save(Bitmap bitmap, String pkg, String suffix) {
-        String name = label(pkg) + "_"
-                + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(new Date())
-                + suffix;
+    /**
+     * Dateiname ist das Datum aus der Kopfzeile, z. B. „2026-11-30.png“. Gibt es den Namen
+     * schon, hängt Android „ (1)“ usw. an. Ohne Datum: App-Name und Uhrzeit.
+     */
+    private void save(Bitmap bitmap, String pkg, String date) {
+        String name = date != null ? date : label(pkg) + "_"
+                + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(new Date());
         ContentResolver cr = getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
@@ -522,6 +535,7 @@ public class ShotService extends AccessibilityService
             v.clear();
             v.put(MediaStore.Images.Media.IS_PENDING, 0);
             cr.update(uri, v, null, null);
+            Uploader.enqueue(this, uri);
         } catch (Exception e) {
             if (uri != null) cr.delete(uri, null, null);
             handler.post(() -> failed("Speichern fehlgeschlagen."));
@@ -560,6 +574,44 @@ public class ShotService extends AccessibilityService
         }
         appCache.put(pkg, app);
         return app;
+    }
+
+    /** Sucht ein Datum wie „30. November 2026“ im Text der App-Fenster. */
+    private String findDate() {
+        String found = null;
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                found = searchDate(w.getRoot(), new int[]{0});
+                if (found != null) break;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (found != null) {
+            lastDate = found;
+            lastDatePkg = foreground;
+            lastDateAt = now;
+            return found;
+        }
+        // Weiter unten auf der Seite ist die Kopfzeile oft nicht mehr da:
+        // dann das zuletzt in derselben App gesehene Datum (höchstens 3 Stunden alt).
+        if (lastDate != null && foreground.equals(lastDatePkg) && now - lastDateAt < 3 * 3600_000L) {
+            return lastDate;
+        }
+        return null;
+    }
+
+    private String searchDate(AccessibilityNodeInfo node, int[] count) {
+        if (node == null || count[0]++ > 3000) return null;
+        String d = DateText.find(node.getText());
+        if (d == null) d = DateText.find(node.getContentDescription());
+        if (d != null) return d;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            String r = searchDate(node.getChild(i), count);
+            if (r != null) return r;
+        }
+        return null;
     }
 
     /** Name der App für den Dateinamen, z. B. „Strava“. */
