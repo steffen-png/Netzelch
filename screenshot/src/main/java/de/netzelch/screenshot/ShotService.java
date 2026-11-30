@@ -151,6 +151,12 @@ public class ShotService extends AccessibilityService
         CharSequence pkg = event.getPackageName();
         if (pkg == null) return;
         String p = pkg.toString();
+        // Das eigene Knopf-Fenster meldet sich auch: Nur die App-Oberfläche selbst zählt,
+        // sonst versteckt sich der Knopf gleich nach dem Einblenden wieder.
+        if (p.equals(getPackageName())) {
+            CharSequence cls = event.getClassName();
+            if (cls == null || !cls.toString().equals(MainActivity.class.getName())) return;
+        }
         // Dialoge, Tastatur und Systemleiste ändern nichts an der Vordergrund-App.
         if (!p.equals(foreground) && isApp(p)) {
             foreground = p;
