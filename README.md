@@ -61,6 +61,11 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   Die Aufnahme endet über dem Abschnitt „Übungen“, egal in welcher Farbe: Die App liest die Überschrift als
   Text und hört auf, sobald sie nicht mehr unten klebt, sondern nach oben wandert.
   Die Meldung am Ende nennt den Grund (Übungen erreicht, Seitenende, Höchstlänge …).
+- Doppeltippen: **Serienmodus**. Auf der Übersicht eines Trainings tippt die App alle Teile
+  (z. B. „Allgemein: Row Pace Finder“, „Spezifisch: Bell Cycle“, „Daily Workout, Part 1: Strength“ …)
+  der Reihe nach an, macht von jedem einen langen Screenshot, scrollt wieder nach oben und nimmt den
+  nächsten. Dateinamen: `2026-11-30_1 Allgemein - Row Pace Finder.png` usw. Bildschirm berühren bricht ab.
+  Die erkannte Seitenstruktur liegt zur Fehlersuche in `Download/Trainingsapp/seitenstruktur.txt`.
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert).
 - Upload-Status am Knopf (oben rechts): orange Zahl = so viele Bilder warten bzw. werden hochgeladen
   (blinkt beim Hochladen), grau = wartet auf Internet, rot „!“ = Fehler (Details in der App),

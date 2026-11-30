@@ -54,7 +54,7 @@ import java.util.concurrent.Executors;
 /**
  * Bedienungshilfe, die einen schwebenden Kamera-Knopf anzeigt.
  * Tippen: Screenshot speichern · Lange drücken: langer Screenshot (scrollt selbst) ·
- * Ziehen: verschieben.
+ * Doppeltippen: alle Trainingsteile nacheinander · Ziehen: verschieben.
  * Ist eine Trainingsapp gewählt, erscheint der Knopf nur, solange diese App vorn ist.
  */
 public class ShotService extends AccessibilityService
@@ -117,6 +117,18 @@ public class ShotService extends AccessibilityService
     /** Wo die Überschrift STOP_HEADING zuerst gesehen wurde (Bildschirmzeile), sonst -1. */
     private int headingFirst;
     private String endReason;
+    /** Wird nach einem langen Screenshot ausgeführt (Serienmodus), sonst null. */
+    private Runnable longDone;
+    /** Zusatz für den Dateinamen, z. B. „1 Allgemein - Row Pace Finder“. */
+    private String longTitle;
+
+    // Serienmodus: alle Trainingsteile nacheinander
+    private boolean seqRunning, seqAbort;
+    private List<String> seqTitles;
+    private int seqIndex, seqDoneCount;
+    private String seqDate, seqPackage;
+    private long lastTapUp;
+    private final Runnable singleTap = this::shoot;
 
     // Zuletzt gefundenes Datum (für Screenshots, auf denen die Kopfzeile fehlt)
     private String lastDate, lastDatePkg;
@@ -226,7 +238,7 @@ public class ShotService extends AccessibilityService
     private void updateVisibility() {
         if (button == null) return;
         String target = prefs.getString(KEY_TARGET, "");
-        boolean show = !longRunning && prefs.getBoolean(KEY_ENABLED, true)
+        boolean show = !longRunning && !seqRunning && prefs.getBoolean(KEY_ENABLED, true)
                 && (target.isEmpty() || target.equals(foreground));
         if (show && !attached) {
             clamp();
@@ -279,7 +291,16 @@ public class ShotService extends AccessibilityService
                     if (dragging) {
                         prefs.edit().putInt(KEY_X, lp.x).putInt(KEY_Y, lp.y).apply();
                     } else if (!longPressed) {
-                        shoot();
+                        // Doppeltippen startet den Serienmodus, einfaches Tippen den Screenshot.
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (now - lastTapUp < ViewConfiguration.getDoubleTapTimeout()) {
+                            handler.removeCallbacks(singleTap);
+                            lastTapUp = 0;
+                            startSequence();
+                        } else {
+                            lastTapUp = now;
+                            handler.postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout());
+                        }
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
@@ -316,7 +337,7 @@ public class ShotService extends AccessibilityService
                         }
                         vibrate(25);
                         flash(OK);
-                        saver.execute(() -> save(bitmap, app, date));
+                        saver.execute(() -> save(bitmap, app, date, null));
                     }
 
                     @Override
@@ -380,7 +401,11 @@ public class ShotService extends AccessibilityService
         prevPixels = null;
         prevSig = null;
         footer = null;
-        longDate = findDate();
+        if (!seqRunning) {
+            longDate = findDate();
+            longTitle = null;
+            longDone = null;
+        }
         headingFirst = -1;
         strips.clear();
         handler.postDelayed(this::longShot, 400);
@@ -397,6 +422,7 @@ public class ShotService extends AccessibilityService
                         longRunning = false;
                         updateVisibility();
                         failed("Screenshot nicht möglich (Fehler " + code + ").");
+                        runLongDone();
                     } else {
                         saver.execute(this::longFinish);
                     }
@@ -540,7 +566,11 @@ public class ShotService extends AccessibilityService
         move.lineTo(x, y1);
         GestureDescription.StrokeDescription swipe =
                 new GestureDescription.StrokeDescription(move, 0, 500, true);
-        Runnable cancelled = () -> saver.execute(this::longFinish);
+        Runnable cancelled = () -> {
+            // Bildschirm berührt: auch den Serienmodus beenden.
+            seqAbort = true;
+            saver.execute(this::longFinish);
+        };
         dispatchGesture(new GestureDescription.Builder().addStroke(swipe).build(),
                 new GestureResultCallback() {
                     @Override
@@ -598,6 +628,10 @@ public class ShotService extends AccessibilityService
             updateVisibility();
             if (image == null) {
                 failed("Zu wenig Speicher für das lange Bild.");
+            } else if (seqRunning) {
+                // Im Serienmodus keine Meldung: Sie wäre auf der nächsten Aufnahme.
+                vibrate(25);
+                seqDoneCount++;
             } else {
                 vibrate(25);
                 handler.postDelayed(() -> vibrate(25), 150);
@@ -607,7 +641,15 @@ public class ShotService extends AccessibilityService
                         Toast.LENGTH_SHORT).show();
             }
         });
-        if (image != null) save(image, foreground, longDate);
+        if (image != null) save(image, foreground, longDate, longTitle);
+        // Erst nach dem Speichern (busy ist dann wieder frei) geht es weiter.
+        handler.post(this::runLongDone);
+    }
+
+    private void runLongDone() {
+        Runnable done = longDone;
+        longDone = null;
+        if (done != null) done.run();
     }
 
     /** Speichert als PNG in Bilder/Trainingsapp. Läuft im Hintergrund. */
@@ -615,9 +657,10 @@ public class ShotService extends AccessibilityService
      * Dateiname ist das Datum aus der Kopfzeile, z. B. „2026-11-30.png“. Gibt es den Namen
      * schon, hängt Android „ (1)“ usw. an. Ohne Datum: App-Name und Uhrzeit.
      */
-    private void save(Bitmap bitmap, String pkg, String date) {
+    private void save(Bitmap bitmap, String pkg, String date, String title) {
         String name = date != null ? date : label(pkg) + "_"
                 + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(new Date());
+        if (title != null) name += "_" + title;
         ContentResolver cr = getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name + ".png");
@@ -675,6 +718,284 @@ public class ShotService extends AccessibilityService
         }
         appCache.put(pkg, app);
         return app;
+    }
+
+    // ------------------------------------------------------------ Serienmodus
+
+    /**
+     * Serienmodus: Auf der Übersicht alle Trainingsteile (Warm-Up, Daily Workout …) der Reihe
+     * nach antippen, jeweils einen langen Screenshot machen, nach oben scrollen, weiter.
+     * Bildschirm berühren oder die App wechseln bricht ab.
+     */
+    private void startSequence() {
+        if (busy || seqRunning) return;
+        List<String> titles = findParts();
+        saveTreeDump(titles);
+        if (titles.isEmpty()) {
+            failed("Keine Trainingsteile gefunden. Seitenstruktur liegt in Download/Trainingsapp.");
+            return;
+        }
+        seqRunning = true;
+        seqAbort = false;
+        seqTitles = titles;
+        seqIndex = 0;
+        seqDoneCount = 0;
+        seqDate = findDate();
+        seqPackage = foreground;
+        vibrate(60);
+        updateVisibility();
+        handler.postDelayed(this::nextPart, 300);
+    }
+
+    private void nextPart() {
+        if (seqAbort || seqIndex >= seqTitles.size() || !foreground.equals(seqPackage)) {
+            finishSequence();
+            return;
+        }
+        scrollToTop(() -> {
+            String title = seqTitles.get(seqIndex);
+            if (!clickPart(title)) {
+                seqIndex++;
+                nextPart();
+                return;
+            }
+            // Warten, bis der Teil geladen ist, dann noch einmal ganz nach oben.
+            handler.postDelayed(() -> scrollToTop(() -> {
+                if (seqAbort) {
+                    finishSequence();
+                    return;
+                }
+                longDate = seqDate != null ? seqDate : findDate();
+                longTitle = (seqIndex + 1) + " " + fileTitle(title);
+                longDone = () -> {
+                    seqIndex++;
+                    handler.postDelayed(this::nextPart, 500);
+                };
+                startLong();
+            }), 1500);
+        });
+    }
+
+    private void finishSequence() {
+        boolean aborted = seqAbort || seqIndex < seqTitles.size();
+        seqRunning = false;
+        longDone = null;
+        longTitle = null;
+        updateVisibility();
+        flash(aborted ? ERROR : OK);
+        Toast.makeText(this, (aborted ? "Serie abgebrochen: " : "Serie fertig: ")
+                + seqDoneCount + " von " + seqTitles.size() + " Teilen aufgenommen.", Toast.LENGTH_LONG).show();
+    }
+
+    /** Titel der Trainingsteile auf der Übersicht, in Bildschirmreihenfolge. */
+    private List<String> findParts() {
+        List<String> titles = new ArrayList<>();
+        AccessibilityNodeInfo root = appRoot();
+        if (root != null) collectParts(root, titles, new boolean[]{false}, new int[]{0});
+        return titles;
+    }
+
+    /**
+     * Ein Trainingsteil ist ein antippbares Element, dessen erste Zeile wie „Allgemein: Row Pace
+     * Finder“ oder „Daily Workout, Part 1: Strength“ aussieht. Die Suche endet, sobald ein Titel
+     * zum zweiten Mal vorkommt (Kopf des aufgeklappten Teils) oder „Anweisungen“/„Übungen“ kommt.
+     */
+    private void collectParts(AccessibilityNodeInfo node, List<String> out, boolean[] stop, int[] count) {
+        if (node == null || stop[0] || count[0]++ > 4000) return;
+        String first = firstLine(label(node));
+        if (first != null) {
+            if (first.equalsIgnoreCase("Anweisungen") || first.equalsIgnoreCase(STOP_HEADING)) {
+                stop[0] = true;
+                return;
+            }
+            if (out.contains(first)) {
+                stop[0] = true;
+                return;
+            }
+            if (isClickable(node) && first.matches("\\p{L}[^:\\n]{1,60}: \\S.{0,80}")
+                    && !first.matches("(?i)(dauer|goal|pace|ziel|tempo|zeit):.*")) {
+                out.add(first);
+                return;
+            }
+        }
+        for (int i = 0; i < node.getChildCount() && !stop[0]; i++) {
+            collectParts(node.getChild(i), out, stop, count);
+        }
+    }
+
+    private static boolean isClickable(AccessibilityNodeInfo n) {
+        return n.isClickable()
+                || n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+    }
+
+    /** Text eines Elements; bei Containern die Texte der Kinder. */
+    private static String label(AccessibilityNodeInfo n) {
+        CharSequence t = n.getText();
+        if (t == null || t.length() == 0) t = n.getContentDescription();
+        if (t != null && t.length() > 0) return t.toString();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n.getChildCount() && sb.length() < 300; i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c == null) continue;
+            CharSequence ct = c.getText() != null ? c.getText() : c.getContentDescription();
+            if (ct != null && ct.length() > 0) sb.append(ct).append('\n');
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    private static String firstLine(String s) {
+        if (s == null) return null;
+        String f = s.trim().split("\\n", 2)[0].trim();
+        return f.isEmpty() ? null : f;
+    }
+
+    /** Tippt den Teil mit diesem Titel an (über die Bedienungshilfe, nicht per Fingertipp). */
+    private boolean clickPart(String title) {
+        AccessibilityNodeInfo node = findByFirstLine(appRoot(), title, new int[]{0});
+        while (node != null && !isClickable(node)) node = node.getParent();
+        return node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    private AccessibilityNodeInfo findByFirstLine(AccessibilityNodeInfo node, String title, int[] count) {
+        if (node == null || count[0]++ > 4000) return null;
+        if (title.equals(firstLine(label(node))) && isClickable(node)) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo r = findByFirstLine(node.getChild(i), title, count);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    /** Scrollt die Seite ganz nach oben und ruft dann „then“ auf. */
+    private void scrollToTop(Runnable then) {
+        AccessibilityNodeInfo list = largestScrollable(appRoot(), null, new int[]{0});
+        if (list == null) {
+            // Keine scrollbare Liste gefunden: dreimal kräftig nach unten wischen.
+            fling(3, then);
+            return;
+        }
+        scrollBack(list, 0, then);
+    }
+
+    private void scrollBack(AccessibilityNodeInfo list, int step, Runnable then) {
+        list.refresh();
+        boolean canGoBack = list.getActionList().contains(
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+        if (!canGoBack || step >= 40 || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            handler.postDelayed(then, 600);
+            return;
+        }
+        handler.postDelayed(() -> scrollBack(list, step + 1, then), 250);
+    }
+
+    private void fling(int times, Runnable then) {
+        if (times <= 0) {
+            handler.postDelayed(then, 800);
+            return;
+        }
+        Rect s = screen();
+        Path p = new Path();
+        p.moveTo(s.width() / 2f, s.height() * 0.30f);
+        p.lineTo(s.width() / 2f, s.height() * 0.75f);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, 120)).build();
+        dispatchGesture(g, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription d) {
+                handler.postDelayed(() -> fling(times - 1, then), 400);
+            }
+
+            @Override
+            public void onCancelled(GestureDescription d) {
+                seqAbort = true;
+                handler.post(then);
+            }
+        }, handler);
+    }
+
+    /** Größte senkrecht scrollbare Liste (nicht die waagrechten Bilder- oder Chip-Leisten). */
+    private AccessibilityNodeInfo largestScrollable(AccessibilityNodeInfo node, AccessibilityNodeInfo best,
+                                                    int[] count) {
+        if (node == null || count[0]++ > 4000) return best;
+        if (node.isScrollable()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            Rect b = new Rect();
+            if (best != null) best.getBoundsInScreen(b);
+            if (r.height() > screen().height() / 2 && (best == null || r.height() * r.width() > b.height() * b.width())) {
+                best = node;
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            best = largestScrollable(node.getChild(i), best, count);
+        }
+        return best;
+    }
+
+    /** Hauptfenster der App im Vordergrund. */
+    private AccessibilityNodeInfo appRoot() {
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && w.getRoot() != null) {
+                    return w.getRoot();
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    /** „Daily Workout, Part 1: Strength 💪“ → „Daily Workout, Part 1 - Strength“. */
+    private static String fileTitle(String title) {
+        String t = title.replace(":", " -").replaceAll("[^\\p{L}\\p{N} ,.()-]+", "")
+                .replaceAll("\\s+", " ").trim();
+        return t.length() > 60 ? t.substring(0, 60).trim() : t;
+    }
+
+    /**
+     * Schreibt die Seitenstruktur (Texte, antippbar, scrollbar, Position) nach
+     * Download/Trainingsapp/seitenstruktur.txt – zur Fehlersuche, falls Teile nicht passen.
+     */
+    private void saveTreeDump(List<String> found) {
+        StringBuilder sb = new StringBuilder("Gefundene Teile: ").append(found).append("\n\n");
+        dump(appRoot(), 0, sb, new int[]{0});
+        String text = sb.toString();
+        saver.execute(() -> {
+            ContentResolver cr = getContentResolver();
+            Uri files = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+            String dir = Environment.DIRECTORY_DOWNLOADS + "/Trainingsapp/";
+            try {
+                cr.delete(files, MediaStore.Downloads.RELATIVE_PATH + "=? AND "
+                        + MediaStore.Downloads.DISPLAY_NAME + "=?", new String[]{dir, "seitenstruktur.txt"});
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.Downloads.DISPLAY_NAME, "seitenstruktur.txt");
+                v.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                v.put(MediaStore.Downloads.RELATIVE_PATH, dir);
+                Uri uri = cr.insert(files, v);
+                if (uri != null) {
+                    try (OutputStream out = cr.openOutputStream(uri)) {
+                        if (out != null) out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void dump(AccessibilityNodeInfo n, int depth, StringBuilder sb, int[] count) {
+        if (n == null || count[0]++ > 3000) return;
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        for (int i = 0; i < depth; i++) sb.append("  ");
+        sb.append(n.getClassName() == null ? "?" : n.getClassName().toString().replaceAll(".*\\.", ""));
+        if (isClickable(n)) sb.append(" [klick]");
+        if (n.isScrollable()) sb.append(" [scroll]");
+        sb.append(' ').append(r.toShortString());
+        CharSequence t = n.getText(), d = n.getContentDescription();
+        if (t != null) sb.append(" text=\"").append(t.toString().replace("\n", "⏎")).append('"');
+        if (d != null) sb.append(" desc=\"").append(d.toString().replace("\n", "⏎")).append('"');
+        sb.append('\n');
+        for (int i = 0; i < n.getChildCount(); i++) dump(n.getChild(i), depth + 1, sb, count);
     }
 
     /** Sucht ein Datum wie „30. November 2026“ im Text der App-Fenster. */

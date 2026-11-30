@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="service_description">Zeigt einen schwebenden Kamera-Knopf. Ein Tipp darauf speichert einen Screenshot im Ordner Bilder/Trainingsapp. Lange drücken macht einen langen Screenshot: Die App wischt dafür selbst nach oben. Den Bildschirmtext liest die App nur, um ein Datum für den Dateinamen zu finden. Bilder lädt sie nur in dein eigenes Google Drive hoch, wenn du das einrichtest.</string>
+    <string name="service_description">Zeigt einen schwebenden Kamera-Knopf. Ein Tipp darauf speichert einen Screenshot im Ordner Bilder/Trainingsapp. Lange drücken macht einen langen Screenshot: Die App wischt dafür selbst nach oben. Doppeltippen nimmt alle Trainingsteile nacheinander auf: Die App tippt sie dafür selbst an. Den Bildschirmtext liest die App nur, um ein Datum für den Dateinamen zu finden. Bilder lädt sie nur in dein eigenes Google Drive hoch, wenn du das einrichtest.</string>
 </resources>
