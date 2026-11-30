@@ -43,6 +43,13 @@ final class Uploader {
 
     private Uploader() {}
 
+    /** Google hat geantwortet, aber nicht mit der Antwort des Skripts. */
+    static final class ScriptException extends Exception {
+        ScriptException(String message) {
+            super(message);
+        }
+    }
+
     /** Ergebnis eines Uploads. */
     static final class Result {
         final boolean ok, retry;
@@ -128,10 +135,12 @@ final class Uploader {
             return r.optBoolean("ok")
                     ? new Result(true, false, "Verbunden. Ordner in Drive: Trainingsapp")
                     : new Result(false, false, "Skript meldet: " + r.optString("error", "Fehler"));
+        } catch (ScriptException e) {
+            return new Result(false, false, e.getMessage());
         } catch (IOException e) {
             return new Result(false, true, "Keine Verbindung: " + e.getMessage());
         } catch (Exception e) {
-            return new Result(false, false, "Antwort nicht verstanden. Stimmt die URL?");
+            return new Result(false, false, "Ungültige URL? Sie muss mit https:// beginnen und auf /exec enden.");
         }
     }
 
@@ -159,10 +168,12 @@ final class Uploader {
                 }
                 return new Result(false, false, "Skript meldet: " + r.optString("error", "Fehler"));
             }
+        } catch (ScriptException e) {
+            return new Result(false, false, e.getMessage());
         } catch (IOException e) {
             return new Result(false, true, "Wartet auf Verbindung (" + e.getMessage() + ")");
         } catch (Exception e) {
-            return new Result(false, false, "Upload fehlgeschlagen. Stimmt die URL?");
+            return new Result(false, false, "Upload fehlgeschlagen: " + e.getMessage());
         }
     }
 
@@ -211,14 +222,43 @@ final class Uploader {
         String body;
         if (code / 100 == 3 && location != null) {
             con.disconnect();
+            if (location.contains("accounts.google.com")) throw new ScriptException(LOGIN);
             HttpURLConnection get = (HttpURLConnection) new URL(location).openConnection();
             get.setConnectTimeout(20_000);
             get.setReadTimeout(60_000);
+            code = get.getResponseCode();
             body = read(get);
         } else {
             body = read(con);
         }
-        return new JSONObject(body);
+        try {
+            return new JSONObject(body);
+        } catch (org.json.JSONException e) {
+            throw new ScriptException(explain(code, body));
+        }
+    }
+
+    private static final String LOGIN = "Google verlangt eine Anmeldung. In Apps Script unter "
+            + "„Bereitstellen“ → „Bereitstellungen verwalten“ → ✎ bei „Zugriff“ „Jeder“ wählen "
+            + "(nicht „Jeder mit Google-Konto“), Version „Neue Version“, bereitstellen.";
+
+    /** Übersetzt eine HTML-Antwort von Google in einen verständlichen Hinweis. */
+    static String explain(int code, String body) {
+        String b = body == null ? "" : body;
+        if (b.contains("accounts.google.com") || b.contains("ServiceLogin")) return LOGIN;
+        if (b.contains("doPost")) {
+            return "Im bereitgestellten Skript fehlt doPost. Skript einfügen, speichern und unter "
+                    + "„Bereitstellungen verwalten“ eine neue Version bereitstellen.";
+        }
+        if (b.toLowerCase(java.util.Locale.ROOT).contains("authoriz") || b.contains("Autorisierung")
+                || b.contains("Berechtigung")) {
+            return "Das Skript hat noch keine Erlaubnis für Drive. Im Editor oben „Ausführen“ "
+                    + "tippen und den Zugriff erlauben, dann neu bereitstellen.";
+        }
+        String text = b.replaceAll("(?s)<(script|style)[^>]*>.*?</\\1>", " ")
+                .replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        if (text.length() > 160) text = text.substring(0, 160) + " …";
+        return "Unerwartete Antwort (HTTP " + code + "): " + (text.isEmpty() ? "leer" : text);
     }
 
     private static String read(HttpURLConnection con) throws IOException {
@@ -250,6 +290,11 @@ final class Uploader {
                 + "  const blob = Utilities.newBlob(Utilities.base64Decode(req.data), req.mime, name);\n"
                 + "  dir.createFile(blob);\n"
                 + "  return reply({ ok: true, name: name });\n"
+                + "}\n"
+                + "\n"
+                + "// Zum Testen im Browser: Die URL zeigt dann diesen Text.\n"
+                + "function doGet() {\n"
+                + "  return ContentService.createTextOutput('Screenshot-Knopf: Skript läuft.');\n"
                 + "}\n"
                 + "\n"
                 + "function folder() {\n"
