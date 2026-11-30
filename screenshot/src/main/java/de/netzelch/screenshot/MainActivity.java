@@ -1,6 +1,6 @@
 package de.netzelch.screenshot;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ContentUris;
@@ -9,25 +9,26 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.projection.MediaProjectionConfig;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
-import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
+import android.widget.Toast;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
@@ -52,11 +53,16 @@ public class MainActivity extends Activity {
     private static final int MUTED = Color.rgb(0x8A, 0x90, 0xA0);
     private static final int MAX_SHOTS = 60;
 
+    private static final int REQ_CAPTURE = 1;
+    private static final int REQ_NOTIFY = 2;
+
     private SharedPreferences prefs;
-    private TextView serviceStatus, targetText, galleryTitle, updateStatus;
-    private Button serviceButton, updateButton;
-    private View restrictedHelp;
-    private Switch enabledSwitch;
+    private TextView overlayStatus, overlayHelp, targetText, galleryTitle, updateStatus;
+    private Button overlayButton, startButton, updateButton;
+    /** Der Dienst meldet Start und Ende über diesen Schlüssel. */
+    private final SharedPreferences.OnSharedPreferenceChangeListener stateListener = (p, key) -> {
+        if (ShotService.KEY_STATE.equals(key)) refreshButton();
+    };
     private LinearLayout grid;
     private int latestVersion = -1;
 
@@ -78,7 +84,7 @@ public class MainActivity extends Activity {
         sub.setPadding(0, dp(4), 0, dp(8));
         root.addView(sub);
 
-        root.addView(buildServiceCard());
+        root.addView(buildSetupCard());
         root.addView(buildButtonCard());
         root.addView(buildGalleryCard());
         root.addView(buildUpdateCard());
@@ -89,67 +95,53 @@ public class MainActivity extends Activity {
         scroll.addView(root);
         setContentView(scroll);
 
+        prefs.registerOnSharedPreferenceChangeListener(stateListener);
         checkForUpdate();
+    }
+
+    @Override
+    protected void onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(stateListener);
+        super.onDestroy();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        refreshService();
+        refreshSetup();
+        refreshButton();
         refreshTarget();
         loadGallery();
     }
 
-    // -------------------------------------------------------- Bedienungshilfe
+    // ------------------------------------------------------------- Einrichtung
 
-    private View buildServiceCard() {
-        LinearLayout card = card("1. Bedienungshilfe einschalten");
+    private View buildSetupCard() {
+        LinearLayout card = card("1. Einmalig: Einblenden erlauben");
 
-        serviceStatus = text("", 15, true);
-        serviceStatus.setPadding(0, dp(6), 0, dp(8));
-        card.addView(serviceStatus);
+        overlayStatus = text("", 15, true);
+        overlayStatus.setPadding(0, dp(6), 0, dp(8));
+        card.addView(overlayStatus);
 
-        serviceButton = button("Einstellungen öffnen",
-                v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        card.addView(serviceButton);
+        overlayButton = button("Erlauben", v -> startActivity(
+                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.fromParts("package", getPackageName(), null))));
+        card.addView(overlayButton);
 
-        LinearLayout help = new LinearLayout(this);
-        help.setOrientation(LinearLayout.VERTICAL);
-        TextView steps = text("Dort „Screenshot-Knopf“ antippen (oft unter „Installierte Apps“ "
-                + "oder „Heruntergeladene Apps“) und einschalten.\n\n"
-                + "Ist der Schalter gesperrt („Eingeschränkte Einstellung“)? Dann App-Info öffnen, "
-                + "oben rechts ⋮ antippen, „Eingeschränkte Einstellungen zulassen“ wählen und es "
-                + "noch einmal versuchen.", 13, false);
-        steps.setTextColor(MUTED);
-        steps.setPadding(0, dp(10), 0, dp(6));
-        help.addView(steps);
-        help.addView(button("App-Info öffnen", v -> startActivity(
-                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", getPackageName(), null)))));
-        restrictedHelp = help;
-        card.addView(help);
+        overlayHelp = text("Dort „Über anderen Apps einblenden“ für Screenshot-Knopf einschalten "
+                + "und mit Zurück hierher wechseln.", 13, false);
+        overlayHelp.setTextColor(MUTED);
+        overlayHelp.setPadding(0, dp(8), 0, 0);
+        card.addView(overlayHelp);
         return card;
     }
 
-    private void refreshService() {
-        boolean on = serviceEnabled();
-        serviceStatus.setText(on ? "✓ Aktiv" : "Aus – der Knopf erscheint erst danach.");
-        serviceStatus.setTextColor(on ? GOOD : WARN);
-        serviceButton.setText(on ? "Bedienungshilfen-Einstellungen" : "Einstellungen öffnen");
-        restrictedHelp.setVisibility(on ? View.GONE : View.VISIBLE);
-    }
-
-    private boolean serviceEnabled() {
-        if (ShotService.running) return true;
-        AccessibilityManager am = getSystemService(AccessibilityManager.class);
-        for (AccessibilityServiceInfo info :
-                am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
-            ServiceInfo s = info.getResolveInfo().serviceInfo;
-            if (s.packageName.equals(getPackageName()) && s.name.equals(ShotService.class.getName())) {
-                return true;
-            }
-        }
-        return false;
+    private void refreshSetup() {
+        boolean ok = Settings.canDrawOverlays(this);
+        overlayStatus.setText(ok ? "✓ Erlaubt" : "Noch nicht erlaubt");
+        overlayStatus.setTextColor(ok ? GOOD : WARN);
+        overlayButton.setVisibility(ok ? View.GONE : View.VISIBLE);
+        overlayHelp.setVisibility(ok ? View.GONE : View.VISIBLE);
     }
 
     // ------------------------------------------------------------------ Knopf
@@ -157,19 +149,26 @@ public class MainActivity extends Activity {
     private View buildButtonCard() {
         LinearLayout card = card("2. Knopf");
 
-        enabledSwitch = new Switch(this);
-        enabledSwitch.setText("Knopf anzeigen");
-        enabledSwitch.setTextColor(Color.WHITE);
-        enabledSwitch.setTextSize(16);
-        enabledSwitch.setChecked(prefs.getBoolean(ShotService.KEY_ENABLED, true));
-        enabledSwitch.setPadding(0, dp(8), 0, dp(8));
-        enabledSwitch.setOnCheckedChangeListener((b, checked) ->
-                prefs.edit().putBoolean(ShotService.KEY_ENABLED, checked).apply());
-        card.addView(enabledSwitch);
+        startButton = button("", v -> {
+            if (ShotService.running) {
+                startService(new Intent(this, ShotService.class).setAction(ShotService.ACTION_STOP));
+            } else {
+                start();
+            }
+        });
+        startButton.setTextSize(18);
+        card.addView(startButton);
 
-        TextView label = text("Nur in dieser App anzeigen:", 14, false);
+        TextView note = text("Android fragt bei jedem Start, ob die App den Bildschirm aufnehmen darf: "
+                + "„Gesamten Bildschirm“ wählen und „Starten“ tippen. Solange der Knopf läuft, "
+                + "zeigt Android oben ein Aufnahme-Symbol. Gespeichert wird nur beim Tippen.", 13, false);
+        note.setTextColor(MUTED);
+        note.setPadding(0, dp(8), 0, dp(4));
+        card.addView(note);
+
+        TextView label = text("Nach dem Start öffnen:", 14, false);
         label.setTextColor(MUTED);
-        label.setPadding(0, dp(8), 0, 0);
+        label.setPadding(0, dp(10), 0, 0);
         card.addView(label);
 
         targetText = text("", 17, true);
@@ -180,9 +179,62 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    private void refreshButton() {
+        startButton.setText(ShotService.running ? "Knopf beenden" : "Knopf starten");
+    }
+
+    private void start() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Bitte zuerst das Einblenden erlauben (Schritt 1).",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED && Build.VERSION.SDK_INT >= 33
+                && !prefs.getBoolean("askedNotifications", false)) {
+            // Einmal fragen: Über die Benachrichtigung lässt sich der Knopf beenden.
+            prefs.edit().putBoolean("askedNotifications", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+            return;
+        }
+        MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
+        Intent consent = Build.VERSION.SDK_INT >= 34
+                ? mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : mpm.createScreenCaptureIntent();
+        startActivityForResult(consent, REQ_CAPTURE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == REQ_NOTIFY) start();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_CAPTURE) return;
+        if (resultCode != RESULT_OK || data == null) {
+            Toast.makeText(this, "Ohne Erlaubnis kann der Knopf keine Screenshots machen.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        startForegroundService(new Intent(this, ShotService.class)
+                .putExtra(ShotService.EXTRA_CODE, resultCode)
+                .putExtra(ShotService.EXTRA_DATA, data));
+
+        String target = prefs.getString(ShotService.KEY_TARGET, "");
+        Intent app = target.isEmpty() ? null : getPackageManager().getLaunchIntentForPackage(target);
+        if (app != null) {
+            startActivity(app);
+        } else {
+            moveTaskToBack(true);
+        }
+    }
+
     private void refreshTarget() {
         String target = prefs.getString(ShotService.KEY_TARGET, "");
-        targetText.setText(target.isEmpty() ? "Überall (alle Apps)" : appLabel(target));
+        targetText.setText(target.isEmpty() ? "Nichts (zurück zum Startbildschirm)" : appLabel(target));
         targetText.setTextColor(target.isEmpty() ? Color.WHITE : ACCENT);
     }
 
@@ -200,11 +252,11 @@ public class MainActivity extends Activity {
         Collections.sort(apps, (a, b) -> a[0].compareToIgnoreCase(b[0]));
 
         String[] names = new String[apps.size() + 1];
-        names[0] = "Überall (alle Apps)";
+        names[0] = "Nichts (zurück zum Startbildschirm)";
         for (int i = 0; i < apps.size(); i++) names[i + 1] = apps.get(i)[0];
 
         new AlertDialog.Builder(this)
-                .setTitle("Knopf nur zeigen in …")
+                .setTitle("Nach dem Start öffnen …")
                 .setItems(names, (d, which) -> {
                     String pkg = which == 0 ? "" : apps.get(which - 1)[1];
                     prefs.edit().putString(ShotService.KEY_TARGET, pkg).apply();

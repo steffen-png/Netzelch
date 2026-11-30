@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="service_description">Zeigt einen schwebenden Kamera-Knopf. Ein Tipp darauf speichert einen Screenshot im Ordner Bilder/Trainingsapp. Die App liest keine Bildschirminhalte und sendet nichts ins Internet.</string>
-</resources>
