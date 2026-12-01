@@ -45,7 +45,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Einrichtung, Auswahl der Trainingsapp und Übersicht der gespeicherten Screenshots. */
+/**
+ * Zwei Reiter: „Bedienung“ (Status, Bedienhilfe, Screenshots) und „Einstellungen“
+ * (Bedienungshilfe, Trainingsapp, Google Drive, Update).
+ */
 public class MainActivity extends Activity {
 
     private static final String RELEASE =
@@ -65,7 +68,11 @@ public class MainActivity extends Activity {
     private View restrictedHelp;
     private Switch enabledSwitch;
     private LinearLayout grid;
-    private TextView driveStatus;
+    private TextView driveStatus, opService, opTarget, opDrive;
+    private Button opSetup;
+    private TextView tabOp, tabSettings;
+    private View pageOp, pageSettings;
+    private boolean updateAvailable;
     private final List<Uri> shownUris = new ArrayList<>();
     private final SharedPreferences.OnSharedPreferenceChangeListener driveListener = (p, key) -> {
         if (Uploader.KEY_STATUS.equals(key) || Uploader.KEY_PENDING.equals(key)) {
@@ -83,28 +90,55 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        root.setFitsSystemWindows(true);
+
+        // Kopf mit Titel und Reitern
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(16);
-        root.setPadding(pad, pad, pad, pad);
+        head.setPadding(pad, pad, pad, dp(4));
+        head.addView(text("Screenshot-Knopf", 24, true));
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable tabsBg = new GradientDrawable();
+        tabsBg.setColor(CARD);
+        tabsBg.setCornerRadius(dp(14));
+        tabs.setBackground(tabsBg);
+        tabOp = tab("Bedienung");
+        tabSettings = tab("Einstellungen");
+        tabs.addView(tabOp, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        tabs.addView(tabSettings, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(12);
+        head.addView(tabs, tlp);
+        root.addView(head);
 
-        TextView title = text("Screenshot-Knopf", 24, true);
-        root.addView(title);
-        TextView sub = text("Tippen: Screenshot · Lange drücken: langer Screenshot · Doppeltippen: alle Trainingsteile · Ziehen: verschieben",
-                13, false);
-        sub.setTextColor(MUTED);
-        sub.setPadding(0, dp(4), 0, dp(8));
-        root.addView(sub);
+        // Reiter „Bedienung“
+        LinearLayout op = page();
+        op.addView(buildStatusCard());
+        op.addView(buildGalleryCard());
+        op.addView(buildHelpCard());
 
-        root.addView(buildServiceCard());
-        root.addView(buildButtonCard());
-        root.addView(buildDriveCard());
-        root.addView(buildGalleryCard());
-        root.addView(buildUpdateCard());
+        // Reiter „Einstellungen“
+        LinearLayout settings = page();
+        settings.addView(buildServiceCard());
+        settings.addView(buildButtonCard());
+        settings.addView(buildDriveCard());
+        settings.addView(buildUpdateCard());
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
-        scroll.setFitsSystemWindows(true);
-        scroll.addView(root);
-        setContentView(scroll);
+        pageOp = scroll(op);
+        pageSettings = scroll(settings);
+        root.addView(pageOp, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(pageSettings, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+
+        tabOp.setOnClickListener(v -> showTab(false));
+        tabSettings.setOnClickListener(v -> showTab(true));
+        // Ist noch nichts eingerichtet, gleich die Einstellungen zeigen.
+        showTab(prefs.getBoolean("tabSettings", !serviceEnabled()));
 
         prefs.registerOnSharedPreferenceChangeListener(driveListener);
         checkForUpdate();
@@ -121,15 +155,113 @@ public class MainActivity extends Activity {
         super.onResume();
         refreshService();
         refreshTarget();
+        refreshStatus();
         refreshDrive();
         Uploader.schedule(this);
         loadGallery();
     }
 
+    // ------------------------------------------------------------------ Reiter
+
+    private TextView tab(String label) {
+        TextView t = text(label, 16, true);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private void showTab(boolean settings) {
+        prefs.edit().putBoolean("tabSettings", settings).apply();
+        if (opService != null && !settings) refreshStatus();
+        pageOp.setVisibility(settings ? View.GONE : View.VISIBLE);
+        pageSettings.setVisibility(settings ? View.VISIBLE : View.GONE);
+        styleTab(tabOp, !settings);
+        styleTab(tabSettings, settings);
+    }
+
+    private void styleTab(TextView t, boolean selected) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(11));
+        bg.setColor(selected ? ACCENT : Color.TRANSPARENT);
+        t.setBackground(bg);
+        t.setTextColor(selected ? BG : Color.WHITE);
+        if (t == tabSettings) t.setText(updateAvailable ? "Einstellungen ●" : "Einstellungen");
+    }
+
+    private LinearLayout page() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(16), 0, dp(16), dp(16));
+        return l;
+    }
+
+    private ScrollView scroll(View content) {
+        ScrollView sv = new ScrollView(this);
+        sv.addView(content);
+        return sv;
+    }
+
+    // ------------------------------------------------------------- Bedienung
+
+    private View buildStatusCard() {
+        LinearLayout card = card("Status");
+
+        opService = text("", 15, true);
+        opService.setPadding(0, dp(6), 0, dp(2));
+        card.addView(opService);
+
+        opSetup = button("Einrichten", v -> showTab(true));
+        card.addView(opSetup);
+
+        enabledSwitch = new Switch(this);
+        enabledSwitch.setText("Knopf anzeigen");
+        enabledSwitch.setTextColor(Color.WHITE);
+        enabledSwitch.setTextSize(16);
+        enabledSwitch.setChecked(prefs.getBoolean(ShotService.KEY_ENABLED, true));
+        enabledSwitch.setPadding(0, dp(8), 0, dp(4));
+        enabledSwitch.setOnCheckedChangeListener((b, checked) ->
+                prefs.edit().putBoolean(ShotService.KEY_ENABLED, checked).apply());
+        card.addView(enabledSwitch);
+
+        opTarget = text("", 14, false);
+        opTarget.setTextColor(MUTED);
+        card.addView(opTarget);
+
+        opDrive = text("", 14, false);
+        opDrive.setTextColor(MUTED);
+        opDrive.setPadding(0, dp(6), 0, 0);
+        card.addView(opDrive);
+        return card;
+    }
+
+    private void refreshStatus() {
+        boolean on = serviceEnabled();
+        opService.setText(on ? "✓ Bedienungshilfe aktiv" : "Bedienungshilfe aus – der Knopf erscheint erst danach.");
+        opService.setTextColor(on ? GOOD : WARN);
+        opSetup.setVisibility(on ? View.GONE : View.VISIBLE);
+        String target = prefs.getString(ShotService.KEY_TARGET, "");
+        opTarget.setText("Knopf erscheint in: " + (target.isEmpty() ? "allen Apps" : appLabel(target)));
+    }
+
+    private View buildHelpCard() {
+        LinearLayout card = card("So geht's");
+        TextView t = text("Tippen: Screenshot\n"
+                + "Lange drücken: langer Screenshot (scrollt selbst, endet über „Übungen“)\n"
+                + "Doppeltippen: alle Trainingsteile nacheinander\n"
+                + "Ziehen: Knopf verschieben\n"
+                + "Bildschirm berühren: lange Aufnahme oder Serie abbrechen\n\n"
+                + "Punkt am Knopf: orange Zahl = wartet auf Upload (blinkt beim Hochladen), "
+                + "grau = kein Internet, rot „!“ = Fehler, grüner Haken = alles in Drive.", 14, false);
+        t.setTextColor(Color.rgb(0xC8, 0xCC, 0xD8));
+        t.setPadding(0, dp(6), 0, 0);
+        t.setLineSpacing(dp(3), 1f);
+        card.addView(t);
+        return card;
+    }
+
     // -------------------------------------------------------- Bedienungshilfe
 
     private View buildServiceCard() {
-        LinearLayout card = card("1. Bedienungshilfe einschalten");
+        LinearLayout card = card("Bedienungshilfe");
 
         serviceStatus = text("", 15, true);
         serviceStatus.setPadding(0, dp(6), 0, dp(8));
@@ -181,19 +313,9 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ Knopf
 
     private View buildButtonCard() {
-        LinearLayout card = card("2. Knopf");
+        LinearLayout card = card("Trainingsapp");
 
-        enabledSwitch = new Switch(this);
-        enabledSwitch.setText("Knopf anzeigen");
-        enabledSwitch.setTextColor(Color.WHITE);
-        enabledSwitch.setTextSize(16);
-        enabledSwitch.setChecked(prefs.getBoolean(ShotService.KEY_ENABLED, true));
-        enabledSwitch.setPadding(0, dp(8), 0, dp(8));
-        enabledSwitch.setOnCheckedChangeListener((b, checked) ->
-                prefs.edit().putBoolean(ShotService.KEY_ENABLED, checked).apply());
-        card.addView(enabledSwitch);
-
-        TextView label = text("Nur in dieser App anzeigen:", 14, false);
+        TextView label = text("Knopf nur in dieser App anzeigen:", 14, false);
         label.setTextColor(MUTED);
         label.setPadding(0, dp(8), 0, 0);
         card.addView(label);
@@ -235,6 +357,7 @@ public class MainActivity extends Activity {
                     String pkg = which == 0 ? "" : apps.get(which - 1)[1];
                     prefs.edit().putString(ShotService.KEY_TARGET, pkg).apply();
                     refreshTarget();
+                    refreshStatus();
                 })
                 .show();
     }
@@ -314,7 +437,10 @@ public class MainActivity extends Activity {
         auto.setTextSize(16);
         auto.setPadding(0, dp(10), 0, dp(6));
         auto.setChecked(prefs.getBoolean(Uploader.KEY_AUTO, false));
-        auto.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean(Uploader.KEY_AUTO, on).apply());
+        auto.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean(Uploader.KEY_AUTO, on).apply();
+            refreshDrive();
+        });
         card.addView(auto);
 
         Switch delete = new Switch(this);
@@ -325,15 +451,6 @@ public class MainActivity extends Activity {
         delete.setChecked(prefs.getBoolean(Uploader.KEY_DELETE, true));
         delete.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean(Uploader.KEY_DELETE, on).apply());
         card.addView(delete);
-
-        card.addView(button("Bisherige Screenshots hochladen", v -> {
-            if (!Uploader.configured(this)) {
-                Toast.makeText(this, "Bitte zuerst die URL eintragen.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            for (Uri u : shownUris) Uploader.add(this, u);
-            Toast.makeText(this, shownUris.size() + " Bilder vorgemerkt.", Toast.LENGTH_SHORT).show();
-        }));
 
         driveStatus = text("", 13, false);
         driveStatus.setPadding(0, dp(8), 0, 0);
@@ -347,12 +464,17 @@ public class MainActivity extends Activity {
         String text = (waiting > 0 ? "Wartend: " + waiting + "\n" : "") + (last.isEmpty() ? "" : "Zuletzt: " + last);
         driveStatus.setText(text.isEmpty() ? (Uploader.configured(this) ? "Eingerichtet." : "Noch nicht eingerichtet.") : text);
         driveStatus.setTextColor(MUTED);
+        if (opDrive != null) {
+            opDrive.setText(!Uploader.configured(this) ? "Google Drive: nicht eingerichtet"
+                    : !prefs.getBoolean(Uploader.KEY_AUTO, false) ? "Google Drive: automatisches Hochladen aus"
+                    : "Google Drive: " + (text.isEmpty() ? "bereit" : text.replace("\n", " · ")));
+        }
     }
 
     // ---------------------------------------------------------------- Galerie
 
     private View buildGalleryCard() {
-        LinearLayout card = card("Gespeicherte Screenshots");
+        LinearLayout card = card("Screenshots auf dem Handy");
         galleryTitle = (TextView) card.getChildAt(0);
 
         TextView hint = text("Ordner „Bilder/Trainingsapp“, auch in der Galerie-App. "
@@ -360,6 +482,17 @@ public class MainActivity extends Activity {
         hint.setTextColor(MUTED);
         hint.setPadding(0, dp(4), 0, dp(8));
         card.addView(hint);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        Button upload = button("Alle hochladen", v -> uploadAll());
+        Button delete = button("Alle löschen", v -> deleteAll());
+        delete.setTextColor(Color.rgb(0xFF, 0x8A, 0x8A));
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        buttons.addView(upload, half);
+        buttons.addView(delete, new LinearLayout.LayoutParams(half));
+        card.addView(buttons);
 
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -402,7 +535,7 @@ public class MainActivity extends Activity {
 
     private void showGallery(List<Uri> uris, Bitmap[] thumbs, int total) {
         if (isFinishing()) return;
-        galleryTitle.setText("Gespeicherte Screenshots (" + total + ")");
+        galleryTitle.setText("Screenshots auf dem Handy (" + total + ")");
         grid.removeAllViews();
         if (uris.isEmpty()) {
             TextView empty = text("Noch keine Screenshots.", 14, false);
@@ -445,6 +578,56 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void uploadAll() {
+        if (!Uploader.configured(this)) {
+            Toast.makeText(this, "Google Drive ist noch nicht eingerichtet (Einstellungen).",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (shownUris.isEmpty()) {
+            Toast.makeText(this, "Keine Screenshots auf dem Handy.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        for (Uri u : shownUris) Uploader.add(this, u);
+        Toast.makeText(this, shownUris.size() + " Bilder zum Hochladen vorgemerkt.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void deleteAll() {
+        List<Uri> all = new ArrayList<>(shownUris);
+        if (all.isEmpty()) {
+            Toast.makeText(this, "Keine Screenshots auf dem Handy.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.util.Set<String> pending = Uploader.pending(this);
+        int notUploaded = 0;
+        for (Uri u : all) if (pending.contains(u.toString())) notUploaded++;
+        String msg = "Alle " + all.size() + " Screenshots in „Bilder/Trainingsapp“ vom Handy löschen?";
+        if (notUploaded > 0) {
+            msg += "\n\nAchtung: " + notUploaded + " davon sind noch nicht in Drive hochgeladen.";
+        } else if (Uploader.configured(this)) {
+            msg += "\n\nWas schon in Google Drive ist, bleibt dort.";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Alle löschen")
+                .setMessage(msg)
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Löschen", (d, w) -> new Thread(() -> {
+                    for (Uri u : all) {
+                        try {
+                            getContentResolver().delete(u, null, null);
+                        } catch (Exception ignored) {
+                        }
+                        Uploader.remove(this, u.toString());
+                    }
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, all.size() + " Screenshots gelöscht.", Toast.LENGTH_SHORT).show();
+                        loadGallery();
+                        refreshDrive();
+                    });
+                }).start())
+                .show();
+    }
+
     private void open(Uri uri) {
         Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/png")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -472,6 +655,7 @@ public class MainActivity extends Activity {
                             getContentResolver().delete(uri, null, null);
                         } catch (Exception ignored) {
                         }
+                        Uploader.remove(this, uri.toString());
                         loadGallery();
                     }
                 })
@@ -543,6 +727,9 @@ public class MainActivity extends Activity {
         updateStatus.setTextColor(available ? WARN : MUTED);
         updateButton.setText(available ? "Update herunterladen" : "Nach Updates suchen");
         updateButton.setEnabled(true);
+        // Punkt am Reiter „Einstellungen“ zeigt ein Update an.
+        updateAvailable = available;
+        styleTab(tabSettings, pageSettings.getVisibility() == View.VISIBLE);
     }
 
     private long versionCode() {

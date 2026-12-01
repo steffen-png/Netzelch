@@ -74,7 +74,9 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   z. B. „30. November 2026“ → `2026-11-30.png` (bei mehreren `2026-11-30 (1).png` …). Weiter unten auf der Seite
   gilt das zuletzt gesehene Datum. Ohne Datum: App-Name und Uhrzeit.
 - „Trainingsapp wählen“: Der Knopf erscheint nur, solange diese App vorn ist. Sonst erscheint er überall.
-- Die App zeigt die gespeicherten Screenshots als Vorschau. Tippen öffnet ein Bild, lange drücken teilt oder löscht es.
+- Die App hat zwei Reiter. **Bedienung**: Status (Bedienungshilfe, Knopf an/aus, Drive), die Screenshots auf dem
+  Handy mit „Alle hochladen“ und „Alle löschen“ sowie eine Kurzanleitung. **Einstellungen**: Bedienungshilfe,
+  Trainingsapp, Google Drive und App-Update. Tippen auf ein Vorschaubild öffnet es, lange drücken teilt oder löscht es.
 
 **Google Drive:** Die App lädt Screenshots über ein kleines Google-Apps-Skript in deinem eigenen Konto in den
 Drive-Ordner „Trainingsapp“ hoch. Einrichten in der App unter „Google Drive“: Skript kopieren, auf
