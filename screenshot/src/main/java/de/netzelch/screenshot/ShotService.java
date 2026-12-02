@@ -525,6 +525,12 @@ public class ShotService extends AccessibilityService
         bitmap.getPixels(px, 0, w, 0, 0, w, h);
         bitmap.recycle();
         int[] sig = StitchMath.signature(px, w, h);
+        // Farbiges Feld („Übungen“) am linken Rand: klebt es nicht mehr unten, sondern steht
+        // weiter oben, ist der Inhalt darüber vollständig. Klappt auch bei kurzen Teilen,
+        // bei denen das Feld schon auf dem ersten Bild mitten im Bildschirm steht.
+        int panel = StitchMath.coloredPanelTop(px, w, h);
+        boolean panelUp = panel >= 0 && panel < h * 0.72;
+        log("  farbiges Feld am linken Rand ab Zeile " + panel + (panelUp ? " → steht oben, Ende" : ""));
         StitchMath.eraseScrollbar(px, w, h);
 
         if (prevPixels == null || w != frameW || h != frameH) {
@@ -540,6 +546,12 @@ public class ShotService extends AccessibilityService
             lastEnd = h;
             frames = 1;
             endReason = null;
+            if (panelUp) {
+                lastEnd = Math.max(1, panel - h / 50);
+                endReason = STOP_HEADING + " erreicht";
+                longFinish();
+                return;
+            }
             if (heading != null) {
                 headingFirst = heading.top;
                 if (cutAtHeading(sig, heading, 0)) return;
@@ -567,6 +579,12 @@ public class ShotService extends AccessibilityService
         prevSig = sig;
         prevStart = top;
         frames++;
+        if (panelUp) {
+            lastEnd = Math.max(top + 1, panel - h / 50);
+            endReason = STOP_HEADING + " erreicht";
+            longFinish();
+            return;
+        }
         if (heading != null) {
             if (headingFirst < 0) headingFirst = heading.top;
             if (cutAtHeading(sig, heading, top)) return;

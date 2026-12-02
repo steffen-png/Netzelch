@@ -182,6 +182,43 @@ final class StitchMath {
     }
 
     /**
+     * Oberkante eines farbigen Felds (z. B. „Übungen“, blau oder lila), das am linken Rand
+     * ohne Unterbrechung bis in den unteren Bildschirmbereich reicht. Die Seite selbst ist dort
+     * dunkelgrau oder schwarz. Liefert -1, wenn unten kein farbiger Rand ist.
+     */
+    static int coloredPanelTop(int[] argb, int w, int h) {
+        int start = -1;
+        for (int y = (int) (h * 0.96); y >= (int) (h * 0.75); y--) {
+            if (coloredEdge(argb, w, y)) {
+                start = y;
+                break;
+            }
+        }
+        if (start < 0) return -1;
+        int y = start;
+        while (y - 1 >= 0 && coloredEdge(argb, w, y - 1)) y--;
+        return y;
+    }
+
+    /** Ist der linke Rand dieser Zeile deutlich farbig (nicht grau/schwarz)? */
+    static boolean coloredEdge(int[] argb, int w, int y) {
+        int x0 = Math.max(1, w / 120), x1 = Math.max(x0 + 1, w / 50);
+        int r = 0, g = 0, b = 0, n = 0;
+        for (int x = x0; x < x1; x++) {
+            int p = argb[y * w + x];
+            r += (p >> 16) & 0xFF;
+            g += (p >> 8) & 0xFF;
+            b += p & 0xFF;
+            n++;
+        }
+        r /= n;
+        g /= n;
+        b /= n;
+        int max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
+        return max - min >= 35 && max >= 60;
+    }
+
+    /**
      * Übermalt den Scrollbalken am rechten Rand mit der Farbe links daneben,
      * damit er im langen Bild nicht als Striche auftaucht.
      */
