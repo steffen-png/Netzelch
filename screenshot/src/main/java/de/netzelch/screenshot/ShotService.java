@@ -571,15 +571,20 @@ public class ShotService extends AccessibilityService
             if (headingFirst < 0) headingFirst = heading.top;
             if (cutAtHeading(sig, heading, top)) return;
         }
+        if (footer != null) log("  Leiste weiter oben gefunden: " + (released >= 0 ? "ja, Zeile " + released : "nein"));
         if (released >= 0) {
             lastEnd = released;
             endReason = "Leiste gelöst";
             longFinish();
             return;
         }
-        if (footer == null && bottom <= h - h / 12) {
+        // Vorlage nur vom oberen Rand der Leiste: Darunter kann eine weitere, fest stehende
+        // Leiste („Start“) folgen, die nicht mitwandert (Tablet).
+        int tplRows = StitchMath.footerTemplateRows(h);
+        if (footer == null && bottom <= h - tplRows) {
             footerTop = bottom;
-            footer = StitchMath.rows(sig, bottom, bottom + h / 12);
+            footer = StitchMath.rows(sig, bottom, bottom + tplRows);
+            log("  klebende Leiste gemerkt ab Zeile " + bottom + " (" + tplRows + " Zeilen)");
         }
         // Am Seitenende: das letzte Bild endet über den klebenden Leisten („Start“).
         lastEnd = footer != null ? bottom : h;

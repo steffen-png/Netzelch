@@ -127,6 +127,11 @@ final class StitchMath {
         return y;
     }
 
+    /** Höhe der Vorlage für die klebende Leiste: nur deren oberer Rand mit der Überschrift. */
+    static int footerTemplateRows(int h) {
+        return Math.max(20, h / 24);
+    }
+
     /** Signaturzeilen [from, to) als Vorlage, z. B. den Anfang der klebenden Leiste. */
     static int[] rows(int[] sig, int from, int to) {
         int[] out = new int[(to - from) * COLS];
@@ -141,7 +146,7 @@ final class StitchMath {
     static int find(int[] template, int[] b, int from, int to) {
         int n = template.length / COLS;
         int best = -1;
-        double bestScore = 0.9;
+        double bestScore = 0.8;
         for (int y = Math.max(0, from); y < to; y++) {
             int match = 0;
             for (int r = 0; r < n; r++) {
