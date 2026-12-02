@@ -129,6 +129,8 @@ public class ShotService extends AccessibilityService
     private String seqDate, seqPackage;
     private long lastTapUp;
     private final Runnable singleTap = this::shoot;
+    /** Höchster Abstand zwischen Loslassen des ersten und Drücken des zweiten Tipps. */
+    private static final long DOUBLE_TAP_MS = 400;
 
     // Zuletzt gefundenes Datum (für Screenshots, auf denen die Kopfzeile fehlt)
     private String lastDate, lastDatePkg;
@@ -260,7 +262,7 @@ public class ShotService extends AccessibilityService
         private final int slop = ViewConfiguration.get(ShotService.this).getScaledTouchSlop();
         private float downX, downY;
         private int startX, startY;
-        private boolean dragging, longPressed;
+        private boolean dragging, longPressed, secondTap;
 
         private final Runnable longPress = () -> {
             longPressed = true;
@@ -277,7 +279,15 @@ public class ShotService extends AccessibilityService
                     startY = lp.y;
                     dragging = false;
                     longPressed = false;
-                    handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                    // Zweiter Tipp kurz nach dem ersten: Doppeltippen. Gemessen wird wie bei
+                    // Android üblich vom Loslassen des ersten bis zum Drücken des zweiten Tipps.
+                    secondTap = android.os.SystemClock.uptimeMillis() - lastTapUp < DOUBLE_TAP_MS;
+                    if (secondTap) {
+                        handler.removeCallbacks(singleTap);
+                        lastTapUp = 0;
+                    } else {
+                        handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                    }
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
@@ -296,21 +306,19 @@ public class ShotService extends AccessibilityService
                     handler.removeCallbacks(longPress);
                     if (dragging) {
                         prefs.edit().putInt(KEY_X, lp.x).putInt(KEY_Y, lp.y).apply();
+                    } else if (secondTap) {
+                        // Doppeltippen startet den Serienmodus.
+                        secondTap = false;
+                        startSequence();
                     } else if (!longPressed) {
-                        // Doppeltippen startet den Serienmodus, einfaches Tippen den Screenshot.
-                        long now = android.os.SystemClock.uptimeMillis();
-                        if (now - lastTapUp < ViewConfiguration.getDoubleTapTimeout()) {
-                            handler.removeCallbacks(singleTap);
-                            lastTapUp = 0;
-                            startSequence();
-                        } else {
-                            lastTapUp = now;
-                            handler.postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout());
-                        }
+                        // Einfaches Tippen: Screenshot, falls kein zweiter Tipp folgt.
+                        lastTapUp = android.os.SystemClock.uptimeMillis();
+                        handler.postDelayed(singleTap, DOUBLE_TAP_MS);
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     handler.removeCallbacks(longPress);
+                    secondTap = false;
                     return true;
             }
             return false;
