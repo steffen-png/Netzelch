@@ -608,35 +608,43 @@ public class ShotService extends AccessibilityService
         return true;
     }
 
-    /** Bildschirmposition der Überschrift STOP_HEADING in der App, oder null. */
+    /**
+     * Bildschirmposition der Überschrift STOP_HEADING in der App, oder null. Kernwerk hat sie
+     * doppelt: als unten klebende Leiste und als Überschrift, die mitscrollt. Genommen wird die
+     * oberste sichtbare, denn sobald die mitscrollende Überschrift auftaucht, liegt sie höher.
+     */
     private Rect findHeading() {
+        Rect best = null;
         try {
             for (AccessibilityWindowInfo w : getWindows()) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-                Rect r = searchHeading(w.getRoot(), new int[]{0});
-                if (r != null) return r;
+                best = searchHeading(w.getRoot(), best, new int[]{0});
             }
         } catch (RuntimeException ignored) {
         }
-        return null;
+        return best;
     }
 
-    private Rect searchHeading(AccessibilityNodeInfo node, int[] count) {
-        if (node == null || count[0]++ > 3000) return null;
+    private Rect searchHeading(AccessibilityNodeInfo node, Rect best, int[] count) {
+        if (node == null || count[0]++ > 4000) return best;
         if (isHeading(node.getText()) || isHeading(node.getContentDescription())) {
             Rect r = new Rect();
             node.getBoundsInScreen(r);
-            if (r.height() > 0 && r.bottom > 0 && r.top < screen().height()) return r;
+            if (r.height() > 0 && r.bottom > 0 && r.top < screen().height()
+                    && (best == null || r.top < best.top)) {
+                best = r;
+            }
         }
         for (int i = 0; i < node.getChildCount(); i++) {
-            Rect r = searchHeading(node.getChild(i), count);
-            if (r != null) return r;
+            best = searchHeading(node.getChild(i), best, count);
         }
-        return null;
+        return best;
     }
 
+    /** „Übungen“ allein oder als erste Zeile eines längeren Texts. */
     private static boolean isHeading(CharSequence text) {
-        return text != null && text.toString().trim().equalsIgnoreCase(STOP_HEADING);
+        String first = text == null ? null : firstLine(text.toString());
+        return first != null && first.equalsIgnoreCase(STOP_HEADING);
     }
 
     private void addStrip(int[] px, int from, int to) {
