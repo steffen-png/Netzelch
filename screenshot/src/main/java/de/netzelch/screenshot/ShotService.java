@@ -575,6 +575,14 @@ public class ShotService extends AccessibilityService
         Rect s = screen();
         float x = s.width() / 2f;
         float y0 = s.height() * 0.62f, y1 = s.height() * 0.30f;
+        // Auf Tablets (zwei Spalten, Querformat) liegt die scrollende Liste nicht unbedingt
+        // in der Mitte: dann mitten in der Liste wischen.
+        Rect list = scrollArea();
+        if (list != null) {
+            x = list.exactCenterX();
+            y0 = Math.min(y0, list.bottom - s.height() * 0.05f);
+            y1 = Math.max(y1, list.top + s.height() * 0.05f);
+        }
         Path move = new Path();
         move.moveTo(x, y0);
         move.lineTo(x, y1);
@@ -944,6 +952,17 @@ public class ShotService extends AccessibilityService
             best = largestScrollable(node.getChild(i), best, count);
         }
         return best;
+    }
+
+    /** Bereich der größten senkrecht scrollbaren Liste, falls sie gut erkennbar ist. */
+    private Rect scrollArea() {
+        AccessibilityNodeInfo node = largestScrollable(appRoot(), null, new int[]{0});
+        if (node == null) return null;
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        Rect s = screen();
+        r.intersect(s);
+        return r.width() >= s.width() / 4 && r.height() >= s.height() / 2 ? r : null;
     }
 
     /** Hauptfenster der App im Vordergrund. */
