@@ -573,16 +573,16 @@ public class ShotService extends AccessibilityService
     private void scrollThenShoot() {
         if (longDate == null) longDate = findDate();
         Rect s = screen();
-        float x = s.width() / 2f;
-        float y0 = s.height() * 0.62f, y1 = s.height() * 0.30f;
         // Auf Tablets (zwei Spalten, Querformat) liegt die scrollende Liste nicht unbedingt
         // in der Mitte: dann mitten in der Liste wischen.
         Rect list = scrollArea();
+        float x = list != null ? list.exactCenterX() : s.width() / 2f;
+        float y0 = s.height() * 0.62f, y1 = s.height() * 0.30f;
         if (list != null) {
-            x = list.exactCenterX();
             y0 = Math.min(y0, list.bottom - s.height() * 0.05f);
             y1 = Math.max(y1, list.top + s.height() * 0.05f);
         }
+        float yEnd = y1;
         Path move = new Path();
         move.moveTo(x, y0);
         move.lineTo(x, y1);
@@ -598,7 +598,7 @@ public class ShotService extends AccessibilityService
                     @Override
                     public void onCompleted(GestureDescription g) {
                         Path hold = new Path();
-                        hold.moveTo(x, y1);
+                        hold.moveTo(x, yEnd);
                         GestureDescription.StrokeDescription still = swipe.continueStroke(hold, 0, 200, false);
                         dispatchGesture(new GestureDescription.Builder().addStroke(still).build(),
                                 new GestureResultCallback() {
