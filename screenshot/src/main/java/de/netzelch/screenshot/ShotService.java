@@ -920,16 +920,23 @@ public class ShotService extends AccessibilityService
      */
     private void collectParts(AccessibilityNodeInfo node, List<String> out, boolean[] stop, int[] count) {
         if (node == null || stop[0] || count[0]++ > 4000) return;
+        // Zum Anhalten zählt nur der eigene Text eines Elements. Ein Behälter, dessen Kinder
+        // „Übungen“ enthalten (z. B. die untere Leiste), darf die Suche nicht vorzeitig beenden.
+        CharSequence ownText = node.getText() != null && node.getText().length() > 0
+                ? node.getText() : node.getContentDescription();
+        String own = firstLine(ownText == null ? null : ownText.toString());
+        if (own != null) {
+            if (own.equalsIgnoreCase("Anweisungen") || own.equalsIgnoreCase(STOP_HEADING)) {
+                stop[0] = true;
+                return;
+            }
+            if (out.contains(own)) {
+                stop[0] = true;
+                return;
+            }
+        }
         String first = firstLine(label(node));
         if (first != null) {
-            if (first.equalsIgnoreCase("Anweisungen") || first.equalsIgnoreCase(STOP_HEADING)) {
-                stop[0] = true;
-                return;
-            }
-            if (out.contains(first)) {
-                stop[0] = true;
-                return;
-            }
             if (isClickable(node) && first.matches("\\p{L}[^:\\n]{1,60}: \\S.{0,80}")
                     && !first.matches("(?i)(dauer|goal|pace|ziel|tempo|zeit):.*")) {
                 out.add(first);
