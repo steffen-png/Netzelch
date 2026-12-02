@@ -37,3 +37,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // QR-Code für die Drive-Einrichtung erzeugen und lesen
+    implementation "com.google.zxing:core:3.5.3"
+}

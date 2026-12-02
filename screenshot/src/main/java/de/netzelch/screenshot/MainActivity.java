@@ -73,6 +73,9 @@ public class MainActivity extends Activity {
     private TextView tabOp, tabSettings;
     private View pageOp, pageSettings;
     private boolean updateAvailable;
+    private EditText urlField, keyField;
+    private Uri scanPhoto;
+    private static final int REQ_SCAN = 7;
     private final List<Uri> shownUris = new ArrayList<>();
     private final SharedPreferences.OnSharedPreferenceChangeListener driveListener = (p, key) -> {
         if (Uploader.KEY_STATUS.equals(key) || Uploader.KEY_PENDING.equals(key)) {
@@ -142,6 +145,13 @@ public class MainActivity extends Activity {
 
         prefs.registerOnSharedPreferenceChangeListener(driveListener);
         checkForUpdate();
+        handleSetupLink(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleSetupLink(intent);
     }
 
     @Override
@@ -396,6 +406,7 @@ public class MainActivity extends Activity {
         }));
 
         EditText url = new EditText(this);
+        urlField = url;
         url.setHint("https://script.google.com/macros/s/…/exec");
         url.setHintTextColor(MUTED);
         url.setTextColor(Color.WHITE);
@@ -427,6 +438,7 @@ public class MainActivity extends Activity {
         card.addView(keyLabel);
 
         EditText key = new EditText(this);
+        keyField = key;
         key.setTextColor(Color.WHITE);
         key.setTextSize(14);
         key.setSingleLine(true);
@@ -449,6 +461,14 @@ public class MainActivity extends Activity {
             }
         });
         card.addView(key);
+
+        LinearLayout qr = new LinearLayout(this);
+        qr.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        qr.addView(button("QR-Code zeigen", v -> showSetupQr()), half);
+        qr.addView(button("QR-Code scannen", v -> scanSetupQr()), new LinearLayout.LayoutParams(half));
+        card.addView(qr);
 
         card.addView(button("Schlüssel kopieren", v -> {
             ClipboardManager cm = getSystemService(ClipboardManager.class);
@@ -506,6 +526,134 @@ public class MainActivity extends Activity {
                     : !prefs.getBoolean(Uploader.KEY_AUTO, false) ? "Google Drive: automatisches Hochladen aus"
                     : "Google Drive: " + (text.isEmpty() ? "bereit" : text.replace("\n", " · ")));
         }
+    }
+
+    // --------------------------------------------- Drive per QR-Code übertragen
+
+    /** Inhalt des QR-Codes: screenshotknopf://drive?url=…&key=… */
+    private String setupLink() {
+        return new Uri.Builder().scheme("screenshotknopf").authority("drive")
+                .appendQueryParameter("url", prefs.getString(Uploader.KEY_URL, ""))
+                .appendQueryParameter("key", Uploader.token(this))
+                .build().toString();
+    }
+
+    private void showSetupQr() {
+        if (!Uploader.configured(this)) {
+            Toast.makeText(this, "Erst auf diesem Gerät die URL eintragen und testen.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        ImageView img = new ImageView(this);
+        try {
+            img.setImageBitmap(QrCode.make(setupLink(), dp(280)));
+        } catch (Exception e) {
+            Toast.makeText(this, "QR-Code konnte nicht erzeugt werden.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        img.setBackgroundColor(Color.WHITE);
+        img.setAdjustViewBounds(true);
+        int pad = dp(12);
+        img.setPadding(pad, pad, pad, pad);
+        new AlertDialog.Builder(this)
+                .setTitle("Drive auf anderes Gerät übertragen")
+                .setMessage("Auf dem anderen Gerät: Einstellungen → Google Drive → „QR-Code scannen“ "
+                        + "und diesen Code fotografieren.")
+                .setView(img)
+                .setPositiveButton("Fertig", null)
+                .show();
+    }
+
+    /** Öffnet die Kamera-App; das Foto wird danach nach dem QR-Code durchsucht und gelöscht. */
+    private void scanSetupQr() {
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(MediaStore.Images.Media.DISPLAY_NAME, "qr-scan.jpg");
+        v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        v.put(MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/TrainingsappScan/");
+        scanPhoto = getContentResolver().insert(
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+        if (scanPhoto == null) {
+            Toast.makeText(this, "Kein Speicherplatz für das Foto.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(MediaStore.EXTRA_OUTPUT, scanPhoto)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(cam, REQ_SCAN);
+            Toast.makeText(this, "QR-Code vom anderen Gerät fotografieren.", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            getContentResolver().delete(scanPhoto, null, null);
+            Toast.makeText(this, "Keine Kamera-App gefunden.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_SCAN || scanPhoto == null) return;
+        Uri photo = scanPhoto;
+        scanPhoto = null;
+        if (resultCode != RESULT_OK) {
+            getContentResolver().delete(photo, null, null);
+            return;
+        }
+        driveStatus.setText("Lese QR-Code …");
+        new Thread(() -> {
+            String text = null;
+            try {
+                text = QrCode.read(getContentResolver(), photo);
+            } catch (Exception ignored) {
+            }
+            try {
+                getContentResolver().delete(photo, null, null);
+            } catch (Exception ignored) {
+            }
+            String found = text;
+            runOnUiThread(() -> {
+                if (found == null || !applySetup(Uri.parse(found))) {
+                    driveStatus.setText("Kein passender QR-Code erkannt. Bitte näher ran und scharf fotografieren.");
+                    driveStatus.setTextColor(WARN);
+                }
+            });
+        }).start();
+    }
+
+    /** Link aus einem fremden QR-Scanner: erst nachfragen. */
+    private void handleSetupLink(Intent intent) {
+        Uri u = intent == null ? null : intent.getData();
+        if (u == null || !"screenshotknopf".equals(u.getScheme())) return;
+        setIntent(new Intent(this, MainActivity.class));
+        String url = u.getQueryParameter("url");
+        if (url == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Drive-Einrichtung übernehmen?")
+                .setMessage("Screenshots künftig hierhin hochladen:\n" + url)
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Übernehmen", (d, w) -> applySetup(u))
+                .show();
+    }
+
+    /** Übernimmt URL und Schlüssel und testet die Verbindung. */
+    private boolean applySetup(Uri u) {
+        if (u == null || !"screenshotknopf".equals(u.getScheme()) || !"drive".equals(u.getHost())) return false;
+        String url = u.getQueryParameter("url"), key = u.getQueryParameter("key");
+        if (url == null || key == null || !url.startsWith("https://")) return false;
+        prefs.edit().putString(Uploader.KEY_URL, url).putString(Uploader.KEY_TOKEN, key).apply();
+        if (urlField != null) urlField.setText(url);
+        if (keyField != null) keyField.setText(key);
+        showTab(true);
+        driveStatus.setText("Übernommen. Teste …");
+        driveStatus.setTextColor(MUTED);
+        new Thread(() -> {
+            Uploader.Result r = Uploader.ping(this);
+            runOnUiThread(() -> {
+                driveStatus.setText(r.message);
+                driveStatus.setTextColor(r.ok ? GOOD : WARN);
+                if (r.ok) Uploader.restart(this);
+            });
+        }).start();
+        return true;
     }
 
     // ---------------------------------------------------------------- Galerie
