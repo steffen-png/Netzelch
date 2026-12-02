@@ -66,6 +66,8 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   der Reihe nach an, macht von jedem einen langen Screenshot, scrollt wieder nach oben und nimmt den
   nächsten. Dateinamen: `2026-11-30_1 Allgemein - Row Pace Finder.png` usw. Bildschirm berühren bricht ab.
   Die erkannte Seitenstruktur liegt zur Fehlersuche in `Download/Trainingsapp/seitenstruktur.txt`.
+- Jeder lange Screenshot schreibt ein Protokoll nach `Download/Trainingsapp/protokoll.txt` (Gerät, Bildgröße,
+  jede Aufnahme, Verschiebung, Wischgesten, Grund für das Ende, Fehler) – zur Fehlersuche.
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert).
 - Upload-Status am Knopf (oben rechts): orange Zahl = so viele Bilder warten bzw. werden hochgeladen
   (blinkt beim Hochladen), grau = wartet auf Internet, rot „!“ = Fehler (Details in der App),

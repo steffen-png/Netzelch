@@ -129,6 +129,9 @@ public class ShotService extends AccessibilityService
     private String seqDate, seqPackage;
     private long lastTapUp;
     private final Runnable singleTap = this::shoot;
+    /** Protokoll des letzten langen Screenshots (Download/Trainingsapp/protokoll.txt). */
+    private final StringBuilder longLog = new StringBuilder();
+    private long longLogStart;
     /** Höchster Abstand zwischen Loslassen des ersten und Drücken des zweiten Tipps. */
     private static final long DOUBLE_TAP_MS = 400;
 
@@ -403,8 +406,49 @@ public class ShotService extends AccessibilityService
      * Langer Screenshot: aufnehmen, ein Stück nach oben wischen, wieder aufnehmen …
      * bis sich nichts mehr bewegt. Berühren des Bildschirms bricht ab und speichert.
      */
+    /** Kleine Hilfe für die Versionsangabe im Protokoll. */
+    private static final class BuildInfo {
+        static String version(android.content.Context c) {
+            try {
+                return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "?";
+            }
+        }
+    }
+
+    private void log(String line) {
+        synchronized (longLog) {
+            long ms = android.os.SystemClock.uptimeMillis() - longLogStart;
+            longLog.append(String.format(Locale.ROOT, "%6.1f s  ", ms / 1000.0)).append(line).append('\n');
+        }
+    }
+
+    private void writeLog() {
+        String text;
+        synchronized (longLog) {
+            text = longLog.toString();
+        }
+        saver.execute(() -> writeDownload("protokoll.txt", text));
+    }
+
     private void startLong() {
-        if (busy) return;
+        if (busy) {
+            synchronized (longLog) {
+                longLog.append("Langer Screenshot nicht gestartet: noch beschäftigt.\n");
+            }
+            writeLog();
+            return;
+        }
+        synchronized (longLog) {
+            longLog.setLength(0);
+        }
+        longLogStart = android.os.SystemClock.uptimeMillis();
+        Rect scr = screen();
+        log("Start " + new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.GERMANY).format(new Date())
+                + " · Version " + BuildInfo.version(this) + " · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                + " · Android " + android.os.Build.VERSION.RELEASE + " · Bildschirm " + scr.width() + "×"
+                + scr.height() + " · App " + foreground + " · Liste " + scrollArea());
         busy = true;
         longRunning = true;
         vibrate(40);
@@ -432,7 +476,9 @@ public class ShotService extends AccessibilityService
                     saver.execute(() -> longFrame(bitmap, heading));
                 },
                 code -> {
+                    log("Screenshot fehlgeschlagen, Fehlercode " + code);
                     if (frames == 0) {
+                        writeLog();
                         longRunning = false;
                         updateVisibility();
                         failed("Screenshot nicht möglich (Fehler " + code + ").");
@@ -445,7 +491,30 @@ public class ShotService extends AccessibilityService
 
     /** Verarbeitet eine Aufnahme. Läuft im Hintergrund. */
     private void longFrame(Bitmap bitmap, Rect heading) {
+        try {
+            longFrameInner(bitmap, heading);
+        } catch (Throwable t) {
+            java.io.StringWriter sw = new java.io.StringWriter();
+            t.printStackTrace(new java.io.PrintWriter(sw));
+            log("FEHLER: " + sw);
+            endReason = "Fehler: " + t.getClass().getSimpleName();
+            if (prevPixels != null) {
+                longFinish();
+            } else {
+                writeLog();
+                handler.post(() -> {
+                    longRunning = false;
+                    updateVisibility();
+                    failed("Langer Screenshot: " + t.getClass().getSimpleName() + ". Details in Download/Trainingsapp/protokoll.txt");
+                    runLongDone();
+                });
+            }
+        }
+    }
+
+    private void longFrameInner(Bitmap bitmap, Rect heading) {
         int w = bitmap.getWidth(), h = bitmap.getHeight();
+        log("Bild " + (frames + 1) + ": " + w + "×" + h + (heading != null ? " · „" + STOP_HEADING + "“ bei " + heading.toShortString() : ""));
         int[] px = new int[w * h];
         bitmap.getPixels(px, 0, w, 0, 0, w, h);
         bitmap.recycle();
@@ -474,6 +543,7 @@ public class ShotService extends AccessibilityService
         }
 
         int d = StitchMath.findShift(prevSig, sig, h);
+        log("  verschoben um " + d + " Zeilen (0 = keine Bewegung, -1 = passt nicht)");
         if (d <= 0) {
             // 0: Seitenende erreicht. -1: Bild passt nicht (z. B. Seite gewechselt).
             endReason = d == 0 ? "Seitenende" : "Bild passte nicht mehr";
@@ -482,6 +552,7 @@ public class ShotService extends AccessibilityService
         }
         int top = StitchMath.fixedTop(prevSig, sig, h, d);
         int bottom = StitchMath.fixedBottom(prevSig, sig, h);
+        log("  fest oben bis " + top + ", fest unten ab " + bottom);
         // Löst sich die klebende Leiste und scrollt mit, ist der Inhalt darüber vollständig.
         // Ab dort (z. B. „Übungen“) wird nichts mehr gebraucht.
         int released = footer == null ? -1 : StitchMath.find(footer, sig, top, footerTop - h / 100);
@@ -589,11 +660,13 @@ public class ShotService extends AccessibilityService
         GestureDescription.StrokeDescription swipe =
                 new GestureDescription.StrokeDescription(move, 0, 500, true);
         Runnable cancelled = () -> {
+            log("Wischen abgebrochen (Bildschirm berührt?)");
             // Bildschirm berührt: auch den Serienmodus beenden.
             seqAbort = true;
             saver.execute(this::longFinish);
         };
-        dispatchGesture(new GestureDescription.Builder().addStroke(swipe).build(),
+        log("Wischen bei x=" + Math.round(x) + " von y=" + Math.round(y0) + " nach y=" + Math.round(y1));
+        boolean dispatched = dispatchGesture(new GestureDescription.Builder().addStroke(swipe).build(),
                 new GestureResultCallback() {
                     @Override
                     public void onCompleted(GestureDescription g) {
@@ -604,6 +677,7 @@ public class ShotService extends AccessibilityService
                                 new GestureResultCallback() {
                                     @Override
                                     public void onCompleted(GestureDescription g2) {
+                                        log("Wischen fertig");
                                         handler.postDelayed(ShotService.this::longShot, 450);
                                     }
 
@@ -619,6 +693,11 @@ public class ShotService extends AccessibilityService
                         cancelled.run();
                     }
                 }, handler);
+        if (!dispatched) {
+            log("Wischgeste wurde vom System abgelehnt.");
+            endReason = "Wischen nicht möglich";
+            saver.execute(this::longFinish);
+        }
     }
 
     /** Fügt die Streifen zu einem Bild zusammen und speichert es. Läuft im Hintergrund. */
@@ -629,6 +708,7 @@ public class ShotService extends AccessibilityService
         prevSig = null;
         int count = frames;
         String reason = endReason;
+        log("Ende: " + (reason != null ? reason : "?") + " · " + count + " Bilder · " + rows + " Zeilen");
         Bitmap result = null;
         try {
             result = Bitmap.createBitmap(frameW, rows, Bitmap.Config.ARGB_8888);
@@ -664,6 +744,7 @@ public class ShotService extends AccessibilityService
             }
         });
         if (image != null) save(image, foreground, longDate, longTitle);
+        writeLog();
         // Erst nach dem Speichern (busy ist dann wieder frei) geht es weiter.
         handler.post(this::runLongDone);
     }
@@ -704,6 +785,7 @@ public class ShotService extends AccessibilityService
             Uploader.enqueue(this, uri);
         } catch (Exception e) {
             if (uri != null) cr.delete(uri, null, null);
+            log("Speichern fehlgeschlagen: " + e);
             handler.post(() -> failed("Speichern fehlgeschlagen."));
         } finally {
             bitmap.recycle();
@@ -993,15 +1075,20 @@ public class ShotService extends AccessibilityService
         StringBuilder sb = new StringBuilder("Gefundene Teile: ").append(found).append("\n\n");
         dump(appRoot(), 0, sb, new int[]{0});
         String text = sb.toString();
-        saver.execute(() -> {
+        saver.execute(() -> writeDownload("seitenstruktur.txt", text));
+    }
+
+    /** Schreibt eine Textdatei nach Download/Trainingsapp (ersetzt eine gleichnamige). */
+    private void writeDownload(String name, String text) {
+        {
             ContentResolver cr = getContentResolver();
             Uri files = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
             String dir = Environment.DIRECTORY_DOWNLOADS + "/Trainingsapp/";
             try {
                 cr.delete(files, MediaStore.Downloads.RELATIVE_PATH + "=? AND "
-                        + MediaStore.Downloads.DISPLAY_NAME + "=?", new String[]{dir, "seitenstruktur.txt"});
+                        + MediaStore.Downloads.DISPLAY_NAME + "=?", new String[]{dir, name});
                 ContentValues v = new ContentValues();
-                v.put(MediaStore.Downloads.DISPLAY_NAME, "seitenstruktur.txt");
+                v.put(MediaStore.Downloads.DISPLAY_NAME, name);
                 v.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
                 v.put(MediaStore.Downloads.RELATIVE_PATH, dir);
                 Uri uri = cr.insert(files, v);
@@ -1012,7 +1099,7 @@ public class ShotService extends AccessibilityService
                 }
             } catch (Exception ignored) {
             }
-        });
+        }
     }
 
     private void dump(AccessibilityNodeInfo n, int depth, StringBuilder sb, int[] count) {
