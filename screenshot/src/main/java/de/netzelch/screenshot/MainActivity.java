@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
     private TextView tabOp, tabSettings;
     private View pageOp, pageSettings;
     private boolean updateAvailable;
-    private EditText urlField, keyField;
+    private EditText urlField, keyField, folderField;
     private Uri scanPhoto;
     private static final int REQ_SCAN = 7;
     private final List<Uri> shownUris = new ArrayList<>();
@@ -393,7 +393,7 @@ public class MainActivity extends Activity {
                 + "3. „Bereitstellen“ → „Neue Bereitstellung“ → Typ „Web-App“. Ausführen als: Ich. "
                 + "Zugriff: Jeder. → „Bereitstellen“ und den Zugriff auf Drive erlauben.\n"
                 + "4. Die angezeigte Web-App-URL (endet auf /exec) unten einfügen und „Testen“ tippen.\n\n"
-                + "Die Bilder landen im Drive-Ordner „Trainingsapp“. Das Skript läuft in deinem "
+                + "Die Bilder landen im unten eingestellten Drive-Ordner. Das Skript läuft in deinem "
                 + "eigenen Google-Konto und nimmt nur Bilder mit dem geheimen Schlüssel an.", 13, false);
         steps.setTextColor(MUTED);
         steps.setPadding(0, dp(6), 0, dp(8));
@@ -429,6 +429,36 @@ public class MainActivity extends Activity {
             }
         });
         card.addView(url);
+
+        TextView folderLabel = text("Ordner in Drive – Name, Pfad (z. B. Sport/Kernwerk) oder Link "
+                + "zu einem Drive-Ordner. Fehlende Ordner werden angelegt:", 13, false);
+        folderLabel.setTextColor(MUTED);
+        folderLabel.setPadding(0, dp(10), 0, 0);
+        card.addView(folderLabel);
+
+        EditText folder = new EditText(this);
+        folderField = folder;
+        folder.setHint(Uploader.DEFAULT_FOLDER);
+        folder.setHintTextColor(MUTED);
+        folder.setTextColor(Color.WHITE);
+        folder.setTextSize(14);
+        folder.setSingleLine(true);
+        folder.setText(prefs.getString(Uploader.KEY_FOLDER, ""));
+        folder.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                prefs.edit().putString(Uploader.KEY_FOLDER, e.toString().trim()).apply();
+            }
+        });
+        card.addView(folder);
 
         // Der Schlüssel muss auf allen Geräten gleich sein: Das Skript merkt sich den ersten.
         TextView keyLabel = text("Geheimer Schlüssel – auf allen Geräten gleich. Für ein zweites "
@@ -535,6 +565,7 @@ public class MainActivity extends Activity {
         return new Uri.Builder().scheme("screenshotknopf").authority("drive")
                 .appendQueryParameter("url", prefs.getString(Uploader.KEY_URL, ""))
                 .appendQueryParameter("key", Uploader.token(this))
+                .appendQueryParameter("folder", prefs.getString(Uploader.KEY_FOLDER, ""))
                 .build().toString();
     }
 
@@ -639,9 +670,13 @@ public class MainActivity extends Activity {
         if (u == null || !"screenshotknopf".equals(u.getScheme()) || !"drive".equals(u.getHost())) return false;
         String url = u.getQueryParameter("url"), key = u.getQueryParameter("key");
         if (url == null || key == null || !url.startsWith("https://")) return false;
-        prefs.edit().putString(Uploader.KEY_URL, url).putString(Uploader.KEY_TOKEN, key).apply();
+        String folder = u.getQueryParameter("folder");
+        SharedPreferences.Editor ed = prefs.edit().putString(Uploader.KEY_URL, url).putString(Uploader.KEY_TOKEN, key);
+        if (folder != null) ed.putString(Uploader.KEY_FOLDER, folder);
+        ed.apply();
         if (urlField != null) urlField.setText(url);
         if (keyField != null) keyField.setText(key);
+        if (folderField != null && folder != null) folderField.setText(folder);
         showTab(true);
         driveStatus.setText("Übernommen. Teste …");
         driveStatus.setTextColor(MUTED);

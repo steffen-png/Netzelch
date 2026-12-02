@@ -1,0 +1,64 @@
+// Screenshot-Knopf → Google Drive
+// Legt hochgeladene Screenshots im Ordner ab, der in der App eingestellt ist
+// (Name, Pfad wie "Sport/Kernwerk" oder Link zu einem Drive-Ordner).
+// Der Schlüssel der App wird beim ersten Aufruf ("Testen") gespeichert,
+// danach werden nur noch Aufrufe mit diesem Schlüssel angenommen.
+const DEFAULT_FOLDER = 'Trainingsapp';
+
+function doPost(e) {
+  const req = JSON.parse(e.postData.contents);
+  const props = PropertiesService.getScriptProperties();
+  let token = props.getProperty('TOKEN');
+  if (!token) {
+    token = req.token;
+    props.setProperty('TOKEN', token);
+  }
+  if (req.token !== token) return reply({ ok: false, error: 'Falscher Schlüssel' });
+  let dir;
+  try {
+    dir = folder(req.folder || DEFAULT_FOLDER);
+  } catch (err) {
+    return reply({ ok: false, error: 'Ordner nicht gefunden: ' + req.folder });
+  }
+  if (req.ping) return reply({ ok: true, folder: dir.getName() });
+  const name = freeName(dir, req.name);
+  const blob = Utilities.newBlob(Utilities.base64Decode(req.data), req.mime, name);
+  dir.createFile(blob);
+  return reply({ ok: true, name: name, folder: dir.getName() });
+}
+
+// Zum Testen im Browser: Die URL zeigt dann diesen Text.
+function doGet() {
+  return ContentService.createTextOutput('Screenshot-Knopf: Skript läuft.');
+}
+
+// Ordner-Link oder -ID: genau dieser Ordner. Sonst Name oder Pfad ab "Meine Ablage",
+// fehlende Ordner werden angelegt.
+function folder(spec) {
+  spec = String(spec).trim();
+  const m = spec.match(/folders\/([\w-]{10,})/) || spec.match(/^([\w-]{25,})$/);
+  if (m) return DriveApp.getFolderById(m[1]);
+  let dir = DriveApp.getRootFolder();
+  spec.split('/').map(s => s.trim()).filter(s => s).forEach(name => {
+    const it = dir.getFoldersByName(name);
+    dir = it.hasNext() ? it.next() : dir.createFolder(name);
+  });
+  return dir;
+}
+
+// Gibt es den Namen schon, wird " (2)", " (3)" … angehängt.
+function freeName(dir, name) {
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  let candidate = name;
+  for (let i = 2; dir.getFilesByName(candidate).hasNext(); i++) {
+    candidate = base + ' (' + i + ')' + ext;
+  }
+  return candidate;
+}
+
+function reply(o) {
+  return ContentService.createTextOutput(JSON.stringify(o))
+      .setMimeType(ContentService.MimeType.JSON);
+}

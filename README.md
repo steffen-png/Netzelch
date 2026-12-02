@@ -81,7 +81,8 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   Trainingsapp, Google Drive und App-Update. Tippen auf ein Vorschaubild öffnet es, lange drücken teilt oder löscht es.
 
 **Google Drive:** Die App lädt Screenshots über ein kleines Google-Apps-Skript in deinem eigenen Konto in den
-Drive-Ordner „Trainingsapp“ hoch. Einrichten in der App unter „Google Drive“: Skript kopieren, auf
+Drive-Ordner hoch, der in der App unter „Ordner in Drive“ steht (Standard „Trainingsapp“; auch Pfade wie
+`Sport/Kernwerk` oder der Link zu einem Drive-Ordner). Das Skript liegt in `screenshot/src/main/res/raw/drive_script.txt`. Einrichten in der App unter „Google Drive“: Skript kopieren, auf
 script.google.com als Web-App bereitstellen (Ausführen als: Ich, Zugriff: Jeder), die URL eintragen, „Testen“.
 Zweites Gerät (z. B. Tablet): Auf dem ersten Gerät „QR-Code zeigen“, auf dem zweiten „QR-Code scannen“ und den
 Code mit der Kamera-App fotografieren – URL und Schlüssel werden übernommen und getestet. (Alternativ den

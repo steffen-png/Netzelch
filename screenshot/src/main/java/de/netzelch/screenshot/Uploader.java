@@ -40,6 +40,8 @@ final class Uploader {
     static final String KEY_PENDING = "drivePending";
     static final String KEY_STATUS = "driveStatus";
     static final String KEY_DELETE = "driveDelete";
+    static final String KEY_FOLDER = "driveFolder";
+    static final String DEFAULT_FOLDER = "Trainingsapp";
     /** Zustand für die Anzeige am Knopf: uploading, waiting, error oder done. */
     static final String KEY_STATE = "driveState";
     static final String KEY_STATE_AT = "driveStateAt";
@@ -122,6 +124,12 @@ final class Uploader {
                 .build());
     }
 
+    /** Zielordner in Drive: Name, Pfad (a/b) oder Link zu einem Ordner. */
+    static String folder(Context c) {
+        String f = prefs(c).getString(KEY_FOLDER, "").trim();
+        return f.isEmpty() ? DEFAULT_FOLDER : f;
+    }
+
     /** Neu starten, z. B. nach geänderter URL, statt die Wartezeit abzuwarten. */
     static void restart(Context c) {
         c.getSystemService(JobScheduler.class).cancel(JOB_ID);
@@ -140,10 +148,18 @@ final class Uploader {
     /** Prüft URL und Schlüssel. Blockiert, nicht im UI-Thread aufrufen. */
     static Result ping(Context c) {
         try {
-            JSONObject r = post(c, "{\"token\":" + JSONObject.quote(token(c)) + ",\"ping\":true}", null, 0);
-            return r.optBoolean("ok")
-                    ? new Result(true, false, "Verbunden. Ordner in Drive: Trainingsapp")
-                    : new Result(false, false, "Skript meldet: " + r.optString("error", "Fehler"));
+            JSONObject r = post(c, "{\"token\":" + JSONObject.quote(token(c))
+                    + ",\"folder\":" + JSONObject.quote(folder(c)) + ",\"ping\":true}", null, 0);
+            if (!r.optBoolean("ok")) {
+                return new Result(false, false, "Skript meldet: " + r.optString("error", "Fehler"));
+            }
+            if (!r.has("folder")) {
+                // Altes Skript ohne Ordnerwahl: lädt immer nach „Trainingsapp“.
+                return new Result(true, false, "Verbunden. Ordner in Drive: Trainingsapp. "
+                        + (folder(c).equals(DEFAULT_FOLDER) ? "" : "Für einen anderen Ordner bitte das Skript "
+                        + "aktualisieren („Skript kopieren“, einfügen, neue Version bereitstellen)."));
+            }
+            return new Result(true, false, "Verbunden. Ordner in Drive: " + r.optString("folder"));
         } catch (ScriptException e) {
             return new Result(false, false, e.getMessage());
         } catch (IOException e) {
@@ -168,6 +184,7 @@ final class Uploader {
             long size = fd.getStatSize();
             String head = "{\"token\":" + JSONObject.quote(token(c))
                     + ",\"name\":" + JSONObject.quote(name)
+                    + ",\"folder\":" + JSONObject.quote(folder(c))
                     + ",\"mime\":\"image/png\",\"data\":\"";
             try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(
                     ParcelFileDescriptor.dup(fd.getFileDescriptor()))) {
@@ -285,49 +302,16 @@ final class Uploader {
         }
     }
 
-    /** Das Skript, das der Nutzer in sein Google-Konto einfügt. */
+    /** Das Skript, das der Nutzer in sein Google-Konto einfügt (res/raw/drive_script.txt). */
     static String script(Context c) {
-        return "// Screenshot-Knopf → Google Drive\n"
-                + "// Legt hochgeladene Screenshots im Drive-Ordner FOLDER ab.\n"
-                + "const TOKEN = '" + token(c) + "';\n"
-                + "const FOLDER = 'Trainingsapp';\n"
-                + "\n"
-                + "function doPost(e) {\n"
-                + "  const req = JSON.parse(e.postData.contents);\n"
-                + "  if (req.token !== TOKEN) return reply({ ok: false, error: 'Falscher Schlüssel' });\n"
-                + "  const dir = folder();\n"
-                + "  if (req.ping) return reply({ ok: true });\n"
-                + "  const name = freeName(dir, req.name);\n"
-                + "  const blob = Utilities.newBlob(Utilities.base64Decode(req.data), req.mime, name);\n"
-                + "  dir.createFile(blob);\n"
-                + "  return reply({ ok: true, name: name });\n"
-                + "}\n"
-                + "\n"
-                + "// Zum Testen im Browser: Die URL zeigt dann diesen Text.\n"
-                + "function doGet() {\n"
-                + "  return ContentService.createTextOutput('Screenshot-Knopf: Skript läuft.');\n"
-                + "}\n"
-                + "\n"
-                + "function folder() {\n"
-                + "  const it = DriveApp.getFoldersByName(FOLDER);\n"
-                + "  return it.hasNext() ? it.next() : DriveApp.createFolder(FOLDER);\n"
-                + "}\n"
-                + "\n"
-                + "// Gibt es den Namen schon, wird „ (2)“, „ (3)“ … angehängt.\n"
-                + "function freeName(dir, name) {\n"
-                + "  const dot = name.lastIndexOf('.');\n"
-                + "  const base = dot > 0 ? name.slice(0, dot) : name;\n"
-                + "  const ext = dot > 0 ? name.slice(dot) : '';\n"
-                + "  let candidate = name;\n"
-                + "  for (let i = 2; dir.getFilesByName(candidate).hasNext(); i++) {\n"
-                + "    candidate = base + ' (' + i + ')' + ext;\n"
-                + "  }\n"
-                + "  return candidate;\n"
-                + "}\n"
-                + "\n"
-                + "function reply(o) {\n"
-                + "  return ContentService.createTextOutput(JSON.stringify(o))\n"
-                + "      .setMimeType(ContentService.MimeType.JSON);\n"
-                + "}\n";
+        try (InputStream in = c.getResources().openRawResource(R.raw.drive_script)) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bytes.write(buf, 0, n);
+            return bytes.toString("UTF-8");
+        } catch (IOException e) {
+            return "";
+        }
     }
 }
