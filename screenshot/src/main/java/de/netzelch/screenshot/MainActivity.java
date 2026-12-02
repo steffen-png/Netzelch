@@ -419,6 +419,43 @@ public class MainActivity extends Activity {
         });
         card.addView(url);
 
+        // Der Schlüssel muss auf allen Geräten gleich sein: Das Skript merkt sich den ersten.
+        TextView keyLabel = text("Geheimer Schlüssel – auf allen Geräten gleich. Für ein zweites "
+                + "Gerät hier den Schlüssel vom ersten Gerät einfügen:", 13, false);
+        keyLabel.setTextColor(MUTED);
+        keyLabel.setPadding(0, dp(10), 0, 0);
+        card.addView(keyLabel);
+
+        EditText key = new EditText(this);
+        key.setTextColor(Color.WHITE);
+        key.setTextSize(14);
+        key.setSingleLine(true);
+        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        key.setText(Uploader.token(this));
+        key.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                String t = e.toString().trim();
+                if (!t.isEmpty()) prefs.edit().putString(Uploader.KEY_TOKEN, t).apply();
+            }
+        });
+        card.addView(key);
+
+        card.addView(button("Schlüssel kopieren", v -> {
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            cm.setPrimaryClip(ClipData.newPlainText("Schlüssel", Uploader.token(this)));
+            Toast.makeText(this, "Schlüssel kopiert.", Toast.LENGTH_SHORT).show();
+        }));
+
         card.addView(button("Testen", v -> {
             driveStatus.setText("Teste …");
             new Thread(() -> {
