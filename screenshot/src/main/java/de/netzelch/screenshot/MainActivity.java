@@ -245,7 +245,7 @@ public class MainActivity extends Activity {
     private View buildHelpCard() {
         LinearLayout card = card("So geht's");
         TextView t = text("Tippen: Screenshot\n"
-                + "Lange drücken: langer Screenshot (scrollt selbst, endet über „Übungen“)\n"
+                + "Lange drücken, bis es vibriert, dann loslassen: langer Screenshot (scrollt selbst, endet über „Übungen“)\n"
                 + "Doppeltippen: alle Trainingsteile nacheinander\n"
                 + "Ziehen: Knopf verschieben\n"
                 + "Bildschirm berühren: lange Aufnahme oder Serie abbrechen\n\n"

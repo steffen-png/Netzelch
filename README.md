@@ -53,7 +53,7 @@ Die App ist eine Merkhilfe und ersetzt keine Leitlinie oder Ausbildung.
 Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Screenshot.
 
 - Tippen: Screenshot. Der Knopf blendet sich dafür kurz aus, das Handy vibriert und der Knopf leuchtet grün.
-- Lange drücken: **langer Screenshot**. Die App wischt selbst Stück für Stück nach oben, nimmt jeweils
+- Lange drücken (bis es vibriert) und loslassen: **langer Screenshot**. Die App wischt selbst Stück für Stück nach oben, nimmt jeweils
   auf und setzt alles zu einem Bild zusammen (`…_lang.png`). Sie hört am Seitenende auf, spätestens nach
   25 Bildern. Den Bildschirm berühren bricht ab und speichert das bisherige Stück.
   Statusleiste und schwebende Knöpfe oben erscheinen nur einmal, der Scrollbalken wird übermalt.

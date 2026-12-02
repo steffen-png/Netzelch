@@ -132,6 +132,7 @@ public class ShotService extends AccessibilityService
     /** Protokoll des letzten langen Screenshots (Download/Trainingsapp/protokoll.txt). */
     private final StringBuilder longLog = new StringBuilder();
     private long longLogStart;
+    private int swipeRetries;
     /** Höchster Abstand zwischen Loslassen des ersten und Drücken des zweiten Tipps. */
     private static final long DOUBLE_TAP_MS = 400;
 
@@ -267,9 +268,11 @@ public class ShotService extends AccessibilityService
         private int startX, startY;
         private boolean dragging, longPressed, secondTap;
 
+        // Lange gedrückt: nur vibrieren. Gestartet wird erst beim Loslassen, denn solange
+        // ein Finger auf dem Bildschirm liegt, bricht Android die Wischgesten der App ab.
         private final Runnable longPress = () -> {
             longPressed = true;
-            startLong();
+            vibrate(40);
         };
 
         @Override
@@ -309,6 +312,8 @@ public class ShotService extends AccessibilityService
                     handler.removeCallbacks(longPress);
                     if (dragging) {
                         prefs.edit().putInt(KEY_X, lp.x).putInt(KEY_Y, lp.y).apply();
+                    } else if (longPressed) {
+                        startLong();
                     } else if (secondTap) {
                         // Doppeltippen startet den Serienmodus.
                         secondTap = false;
@@ -451,6 +456,7 @@ public class ShotService extends AccessibilityService
                 + scr.height() + " · App " + foreground + " · Liste " + scrollArea());
         busy = true;
         longRunning = true;
+        swipeRetries = 0;
         vibrate(40);
         // Knopf ganz entfernen: Er wäre sonst im Bild und würde die Wischgesten abfangen.
         updateVisibility();
@@ -661,6 +667,14 @@ public class ShotService extends AccessibilityService
                 new GestureDescription.StrokeDescription(move, 0, 500, true);
         Runnable cancelled = () -> {
             log("Wischen abgebrochen (Bildschirm berührt?)");
+            if (frames <= 1 && swipeRetries < 2) {
+                // Ganz am Anfang liegt oft noch der Finger auf: kurz warten, neu versuchen.
+                swipeRetries++;
+                log("  neuer Versuch " + swipeRetries);
+                handler.postDelayed(this::scrollThenShoot, 800);
+                return;
+            }
+            endReason = "abgebrochen";
             // Bildschirm berührt: auch den Serienmodus beenden.
             seqAbort = true;
             saver.execute(this::longFinish);
