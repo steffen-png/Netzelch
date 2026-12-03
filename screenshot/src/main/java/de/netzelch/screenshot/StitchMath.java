@@ -219,6 +219,39 @@ final class StitchMath {
     }
 
     /**
+     * Oberkante des aufgeklappten Abschnitts (Kernwerk): ein Feld über die volle Breite, etwas
+     * heller als der schwarze Hintergrund. Die Karten darüber sind zwar auch heller, haben aber
+     * links und rechts schwarzen Rand. Gesucht wird die erste Zeile y, ab der die Mitte 30 Zeilen
+     * lang hell ist und beide Ränder (wegen der runden Ecken etwas tiefer geprüft) ebenfalls.
+     *
+     * @param left  Pixel der Spalte x = 12 (eine pro Zeile)
+     * @param mid   Pixel der Spalte x = Breite/2
+     * @param right Pixel der Spalte x = Breite − 12
+     * @param scale Pixeldichte relativ zu 1080 px Breite (für Ecken und Abstände)
+     * @return Schnittzeile (y − 8 px) oder -1, wenn kein solcher Abschnitt da ist
+     */
+    static int sectionTop(int[] left, int[] mid, int[] right, int h, double scale) {
+        int run = Math.max(10, (int) Math.round(30 * scale));
+        int corner = Math.max(6, (int) Math.round(20 * scale));
+        int margin = (int) Math.round(8 * scale);
+        for (int y = 0; y + corner + run < h; y++) {
+            boolean ok = true;
+            for (int k = 0; k < run && ok; k++) {
+                ok = luma(mid[y + k]) > 12
+                        && luma(left[y + corner + k]) > 12 && luma(right[y + corner + k]) > 12;
+            }
+            if (ok) {
+                // Bis zur Oberkante des Felds zurückgehen, aber nur über die Höhe der runden
+                // Ecken: Sonst könnte eine direkt anschließende Karte mitgenommen werden.
+                int limit = Math.max(0, y - 2 * corner);
+                while (y > limit && luma(mid[y - 1]) > 12) y--;
+                return Math.max(0, y - margin);
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Übermalt den Scrollbalken am rechten Rand mit der Farbe links daneben,
      * damit er im langen Bild nicht als Striche auftaucht.
      */

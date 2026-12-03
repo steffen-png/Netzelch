@@ -68,6 +68,10 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   Die erkannte Seitenstruktur liegt zur Fehlersuche in `Download/Trainingsapp/seitenstruktur.txt`.
 - Jeder lange Screenshot schreibt ein Protokoll nach `Download/Trainingsapp/protokoll.txt` (Gerät, Bildgröße,
   jede Aufnahme, Verschiebung, Wischgesten, Grund für das Ende, Fehler) – zur Fehlersuche.
+- „Kopfbereich abschneiden“ (Einstellungen, an): Das lange Bild beginnt an der Überschrift des aufgeklappten
+  Abschnitts (z. B. „Daily Workout, Part 1: Strength“). Erkannt am Feld über die volle Breite, das etwas heller
+  als der schwarze Hintergrund ist (Karten darüber haben schwarzen Rand). Ohne Treffer bleibt das Bild ganz.
+  Das Datum steht dann nur noch im Dateinamen; fehlt es in der Kopfzeile, gilt das Aufnahmedatum.
 - „Schrift beim Aufnehmen verkleinern“ (Einstellungen): Während eines langen Screenshots oder einer Serie wird
   die Schriftgröße des Systems auf 85/75/65 % gestellt und danach zurückgesetzt, damit lange Titel nicht mit „…“
   enden. Braucht die Erlaubnis „Systemeinstellungen ändern“.

@@ -833,6 +833,7 @@ public class ShotService extends AccessibilityService
         }
         for (Bitmap strip : strips) strip.recycle();
         strips.clear();
+        if (result != null && prefs.getBoolean(KEY_CUT_HEADER, true)) result = cutHeader(result);
 
         Bitmap image = result;
         handler.post(() -> {
@@ -861,6 +862,41 @@ public class ShotService extends AccessibilityService
         handler.post(this::runLongDone);
     }
 
+    static final String KEY_CUT_HEADER = "cutHeader";
+
+    /**
+     * Schneidet alles über dem aufgeklappten Abschnitt ab (Statusleiste, Knöpfe, Titel mit Datum,
+     * Warm-up- und Part-Karten). Findet sich kein Abschnitt, bleibt das Bild unverändert.
+     */
+    private Bitmap cutHeader(Bitmap image) {
+        int w = image.getWidth(), h = image.getHeight();
+        double scale = w / 1080.0;
+        int edge = (int) Math.round(12 * scale);
+        int[] left = new int[h], mid = new int[h], right = new int[h];
+        image.getPixels(left, 0, 1, edge, 0, 1, h);
+        image.getPixels(mid, 0, 1, w / 2, 0, 1, h);
+        image.getPixels(right, 0, 1, w - 1 - edge, 0, 1, h);
+        int cut = StitchMath.sectionTop(left, mid, right, h, scale);
+        if (cut < 0) {
+            log("Kopfbereich: kein aufgeklappter Abschnitt gefunden, Bild bleibt unverändert");
+            return image;
+        }
+        if (cut == 0) {
+            log("Kopfbereich: Abschnitt beginnt schon oben, nichts abzuschneiden");
+            return image;
+        }
+        try {
+            Bitmap out = Bitmap.createBitmap(w, h - cut, Bitmap.Config.ARGB_8888);
+            new Canvas(out).drawBitmap(image, 0, -cut, null);
+            image.recycle();
+            log("Kopfbereich bis Zeile " + cut + " abgeschnitten (" + (h - cut) + " Zeilen bleiben)");
+            return out;
+        } catch (OutOfMemoryError e) {
+            log("Kopfbereich: zu wenig Speicher zum Zuschneiden, Bild bleibt unverändert");
+            return image;
+        }
+    }
+
     private void runLongDone() {
         Runnable done = longDone;
         longDone = null;
@@ -873,8 +909,12 @@ public class ShotService extends AccessibilityService
      * schon, hängt Android „ (1)“ usw. an. Ohne Datum: App-Name und Uhrzeit.
      */
     private void save(Bitmap bitmap, String pkg, String date, String title) {
-        String name = date != null ? date : label(pkg) + "_"
-                + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(new Date());
+        // Das Datum gehört immer in den Namen. Ohne Datum aus der Kopfzeile: Aufnahmedatum.
+        if (date == null) {
+            date = new SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY).format(new Date());
+            log("Kein Datum in der Kopfzeile gefunden, nehme das Aufnahmedatum " + date);
+        }
+        String name = date;
         if (title != null) name += "_" + title;
         ContentResolver cr = getContentResolver();
         ContentValues v = new ContentValues();

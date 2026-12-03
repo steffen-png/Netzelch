@@ -351,6 +351,21 @@ public class MainActivity extends Activity {
         });
         card.addView(smallFont);
 
+        Switch cutHeader = new Switch(this);
+        cutHeader.setText("Kopfbereich abschneiden");
+        cutHeader.setTextColor(Color.WHITE);
+        cutHeader.setTextSize(16);
+        cutHeader.setPadding(0, dp(8), 0, dp(4));
+        cutHeader.setChecked(prefs.getBoolean(ShotService.KEY_CUT_HEADER, true));
+        cutHeader.setOnCheckedChangeListener((b, on) ->
+                prefs.edit().putBoolean(ShotService.KEY_CUT_HEADER, on).apply());
+        card.addView(cutHeader);
+        TextView cutHow = text("Das Bild beginnt an der Überschrift des aufgeklappten Abschnitts. Titel, "
+                + "Datum, Warm-up- und Part-Karten fallen weg; das Datum steht im Dateinamen.", 13, false);
+        cutHow.setTextColor(MUTED);
+        cutHow.setPadding(0, 0, 0, dp(8));
+        card.addView(cutHow);
+
         TextView how = text("Damit lange Titel nicht mit „…“ abgeschnitten werden, wird die Schriftgröße "
                 + "des Systems nur während eines langen Screenshots oder einer Serie verkleinert und "
                 + "danach zurückgestellt.", 13, false);
