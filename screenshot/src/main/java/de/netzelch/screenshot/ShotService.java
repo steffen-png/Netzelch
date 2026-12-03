@@ -481,6 +481,9 @@ public class ShotService extends AccessibilityService
             longLog.setLength(0);
         }
         longLogStart = android.os.SystemClock.uptimeMillis();
+        writtenLogLength = 0;
+        handler.removeCallbacks(watchdog);
+        handler.postDelayed(watchdog, 5000);
         Rect scr = screen();
         log(what + " " + new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.GERMANY).format(new Date())
                 + " · Version " + BuildInfo.version(this) + " · " + android.os.Build.MANUFACTURER + " "
@@ -488,7 +491,58 @@ public class ShotService extends AccessibilityService
                 + scr.width() + "×" + scr.height() + " · App " + foreground + " · Liste " + scrollArea());
     }
 
+    /** Zeitpunkt des letzten Fortschritts (jede Protokollzeile zählt). */
+    private volatile long lastProgress;
+    private int writtenLogLength;
+
+    /**
+     * Wächter: Schreibt alle 5 s das Protokoll und bricht ab, wenn 25 s lang nichts vorangeht.
+     * So bleibt die App nie hängen und das Protokoll zeigt, bei welchem Schritt es stockte.
+     */
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (!longRunning && !seqRunning) return;
+            int len;
+            synchronized (longLog) {
+                len = longLog.length();
+            }
+            if (len != writtenLogLength) {
+                writtenLogLength = len;
+                writeLog();
+            }
+            long idle = android.os.SystemClock.uptimeMillis() - lastProgress;
+            if (idle > 25_000) {
+                stalled(idle);
+            } else {
+                handler.postDelayed(this, 5000);
+            }
+        }
+    };
+
+    private void stalled(long idle) {
+        log("HÄNGT seit " + idle / 1000 + " s (letzter Schritt steht darüber) – breche ab.");
+        seqAbort = true;
+        if (longRunning) {
+            endReason = "Zeitüberschreitung";
+            if (prevPixels != null) {
+                saver.execute(this::longFinish);
+            } else {
+                longRunning = false;
+                busy = false;
+                if (!seqRunning) restoreFont();
+                syncForeground();
+                updateVisibility();
+                runLongDone();
+            }
+        } else if (seqRunning) {
+            finishSequence();
+        }
+        writeLog();
+    }
+
     private void log(String line) {
+        lastProgress = android.os.SystemClock.uptimeMillis();
         synchronized (longLog) {
             long ms = android.os.SystemClock.uptimeMillis() - longLogStart;
             longLog.append(String.format(Locale.ROOT, "%6.1f s  ", ms / 1000.0)).append(line).append('\n');
@@ -539,7 +593,12 @@ public class ShotService extends AccessibilityService
     }
 
     private void longShot() {
+        if (!longRunning) return;
         grab(bitmap -> {
+                    if (!longRunning) {
+                        bitmap.recycle();
+                        return;
+                    }
                     // Die Seite steht still: Position der Überschrift passt zum Bild.
                     Rect heading = findHeading();
                     saver.execute(() -> longFrame(bitmap, heading));
@@ -744,6 +803,7 @@ public class ShotService extends AccessibilityService
 
     /** Wischt ein Stück nach oben und hält kurz still, damit die Seite nicht weiterrollt. */
     private void scrollThenShoot() {
+        if (!longRunning) return;
         if (longDate == null) longDate = findDate();
         Rect s = screen();
         // Auf Tablets (zwei Spalten, Querformat) liegt die scrollende Liste nicht unbedingt
@@ -812,6 +872,24 @@ public class ShotService extends AccessibilityService
 
     /** Fügt die Streifen zu einem Bild zusammen und speichert es. Läuft im Hintergrund. */
     private void longFinish() {
+        try {
+            longFinishInner();
+        } catch (Throwable t) {
+            log("FEHLER beim Fertigstellen: " + t);
+            writeLog();
+            handler.post(() -> {
+                longRunning = false;
+                busy = false;
+                if (!seqRunning) restoreFont();
+                syncForeground();
+                updateVisibility();
+                failed("Langer Screenshot: Fehler beim Speichern (" + t.getClass().getSimpleName() + ").");
+                runLongDone();
+            });
+        }
+    }
+
+    private void longFinishInner() {
         if (prevPixels == null) return;
         addStrip(prevPixels, prevStart, Math.max(prevStart + 1, lastEnd));
         prevPixels = null;
@@ -924,6 +1002,7 @@ public class ShotService extends AccessibilityService
         v.put(MediaStore.Images.Media.IS_PENDING, 1);
         Uri uri = null;
         try {
+            log("Speichere " + name + ".png (" + bitmap.getWidth() + "×" + bitmap.getHeight() + ")");
             uri = cr.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
             if (uri == null) throw new IllegalStateException("insert");
             try (OutputStream out = cr.openOutputStream(uri)) {
@@ -935,6 +1014,7 @@ public class ShotService extends AccessibilityService
             v.put(MediaStore.Images.Media.IS_PENDING, 0);
             cr.update(uri, v, null, null);
             Uploader.enqueue(this, uri);
+            log("Gespeichert");
         } catch (Exception e) {
             if (uri != null) cr.delete(uri, null, null);
             log("Speichern fehlgeschlagen: " + e);
