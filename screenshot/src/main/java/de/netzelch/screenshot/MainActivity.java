@@ -129,6 +129,7 @@ public class MainActivity extends Activity {
         LinearLayout settings = page();
         settings.addView(buildServiceCard());
         settings.addView(buildButtonCard());
+        settings.addView(buildCaptureCard());
         settings.addView(buildDriveCard());
         settings.addView(buildUpdateCard());
 
@@ -166,6 +167,7 @@ public class MainActivity extends Activity {
         refreshService();
         refreshTarget();
         refreshStatus();
+        refreshCapture();
         refreshDrive();
         Uploader.schedule(this);
         loadGallery();
@@ -321,6 +323,62 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ Knopf
+
+    // --------------------------------------------------------------- Aufnahme
+
+    private static final float[] FONT_SCALES = {0.85f, 0.75f, 0.65f};
+    private Switch smallFont;
+    private Button fontScaleButton;
+
+    private View buildCaptureCard() {
+        LinearLayout card = card("Langer Screenshot");
+
+        smallFont = new Switch(this);
+        smallFont.setText("Schrift beim Aufnehmen verkleinern");
+        smallFont.setTextColor(Color.WHITE);
+        smallFont.setTextSize(16);
+        smallFont.setPadding(0, dp(8), 0, dp(4));
+        smallFont.setChecked(prefs.getBoolean(ShotService.KEY_SMALL_FONT, false));
+        smallFont.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean(ShotService.KEY_SMALL_FONT, on).apply();
+            if (on && !Settings.System.canWrite(this)) {
+                Toast.makeText(this, "Bitte „Systemeinstellungen ändern“ für Screenshot-Knopf erlauben.",
+                        Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null)));
+            }
+            refreshCapture();
+        });
+        card.addView(smallFont);
+
+        TextView how = text("Damit lange Titel nicht mit „…“ abgeschnitten werden, wird die Schriftgröße "
+                + "des Systems nur während eines langen Screenshots oder einer Serie verkleinert und "
+                + "danach zurückgestellt.", 13, false);
+        how.setTextColor(MUTED);
+        card.addView(how);
+
+        fontScaleButton = button("", v -> {
+            float cur = prefs.getFloat(ShotService.KEY_SMALL_FONT_SCALE, 0.75f);
+            int i = 0;
+            while (i < FONT_SCALES.length && Math.abs(FONT_SCALES[i] - cur) > 0.01f) i++;
+            float next = FONT_SCALES[(i + 1) % FONT_SCALES.length];
+            prefs.edit().putFloat(ShotService.KEY_SMALL_FONT_SCALE, next).apply();
+            refreshCapture();
+        });
+        card.addView(fontScaleButton);
+        return card;
+    }
+
+    private void refreshCapture() {
+        if (fontScaleButton == null) return;
+        float scale = prefs.getFloat(ShotService.KEY_SMALL_FONT_SCALE, 0.75f);
+        boolean on = prefs.getBoolean(ShotService.KEY_SMALL_FONT, false);
+        boolean allowed = Settings.System.canWrite(this);
+        fontScaleButton.setText("Schriftgröße beim Aufnehmen: " + Math.round(scale * 100) + " % (tippen zum Ändern)");
+        fontScaleButton.setEnabled(on);
+        if (on && !allowed) smallFont.setText("Schrift beim Aufnehmen verkleinern (Erlaubnis fehlt!)");
+        else smallFont.setText("Schrift beim Aufnehmen verkleinern");
+    }
 
     private View buildButtonCard() {
         LinearLayout card = card("Trainingsapp");

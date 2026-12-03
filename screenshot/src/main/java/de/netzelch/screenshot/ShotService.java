@@ -149,6 +149,59 @@ public class ShotService extends AccessibilityService
         createButton();
         updateVisibility();
         updateBadge();
+        // Falls die App mitten in einer Aufnahme beendet wurde: Schriftgröße zurücksetzen.
+        restoreFont();
+    }
+
+    // ------------------------------------------------- Schrift beim Aufnehmen
+
+    static final String KEY_SMALL_FONT = "smallFont";
+    static final String KEY_SMALL_FONT_SCALE = "smallFontScale";
+    private static final String KEY_FONT_SAVED = "fontSaved";
+
+    /**
+     * Verkleinert für die Aufnahme die Schrift des ganzen Systems, damit lange Titel nicht mit „…“
+     * abgeschnitten werden. Der alte Wert wird gespeichert und danach wiederhergestellt.
+     * Braucht die Erlaubnis „Systemeinstellungen ändern“.
+     */
+    private void applySmallFont(Runnable then) {
+        if (!prefs.getBoolean(KEY_SMALL_FONT, false) || prefs.contains(KEY_FONT_SAVED)
+                || !android.provider.Settings.System.canWrite(this)) {
+            then.run();
+            return;
+        }
+        try {
+            android.content.ContentResolver cr = getContentResolver();
+            float old = android.provider.Settings.System.getFloat(cr,
+                    android.provider.Settings.System.FONT_SCALE, 1f);
+            float target = prefs.getFloat(KEY_SMALL_FONT_SCALE, 0.75f);
+            if (target >= old) {
+                then.run();
+                return;
+            }
+            prefs.edit().putFloat(KEY_FONT_SAVED, old).commit();
+            android.provider.Settings.System.putFloat(cr, android.provider.Settings.System.FONT_SCALE, target);
+            log("Schrift verkleinert: " + old + " → " + target);
+            // Der App Zeit geben, die Seite neu aufzubauen.
+            handler.postDelayed(then, 1500);
+        } catch (RuntimeException e) {
+            log("Schrift verkleinern nicht möglich: " + e);
+            prefs.edit().remove(KEY_FONT_SAVED).apply();
+            then.run();
+        }
+    }
+
+    private void restoreFont() {
+        if (prefs == null || !prefs.contains(KEY_FONT_SAVED)) return;
+        float old = prefs.getFloat(KEY_FONT_SAVED, 1f);
+        try {
+            android.provider.Settings.System.putFloat(getContentResolver(),
+                    android.provider.Settings.System.FONT_SCALE, old);
+            log("Schrift zurückgesetzt auf " + old);
+        } catch (RuntimeException e) {
+            log("Schrift zurücksetzen nicht möglich: " + e);
+        }
+        prefs.edit().remove(KEY_FONT_SAVED).apply();
     }
 
     @Override
@@ -472,7 +525,7 @@ public class ShotService extends AccessibilityService
         }
         headingFirst = -1;
         strips.clear();
-        handler.postDelayed(this::longShot, 400);
+        applySmallFont(() -> handler.postDelayed(this::longShot, 400));
     }
 
     private void longShot() {
@@ -486,6 +539,7 @@ public class ShotService extends AccessibilityService
                     if (frames == 0) {
                         writeLog();
                         longRunning = false;
+                        if (!seqRunning) restoreFont();
                         updateVisibility();
                         failed("Screenshot nicht möglich (Fehler " + code + ").");
                         runLongDone();
@@ -510,6 +564,7 @@ public class ShotService extends AccessibilityService
                 writeLog();
                 handler.post(() -> {
                     longRunning = false;
+                    if (!seqRunning) restoreFont();
                     updateVisibility();
                     failed("Langer Screenshot: " + t.getClass().getSimpleName() + ". Details in Download/Trainingsapp/protokoll.txt");
                     runLongDone();
@@ -772,6 +827,7 @@ public class ShotService extends AccessibilityService
         Bitmap image = result;
         handler.post(() -> {
             longRunning = false;
+            if (!seqRunning) restoreFont();
             updateVisibility();
             if (image == null) {
                 failed("Zu wenig Speicher für das lange Bild.");
@@ -893,7 +949,7 @@ public class ShotService extends AccessibilityService
         seqPackage = foreground;
         vibrate(60);
         updateVisibility();
-        handler.postDelayed(this::nextPart, 300);
+        applySmallFont(() -> handler.postDelayed(this::nextPart, 300));
     }
 
     private void nextPart() {
@@ -928,6 +984,7 @@ public class ShotService extends AccessibilityService
     private void finishSequence() {
         boolean aborted = seqAbort || seqIndex < seqTitles.size();
         seqRunning = false;
+        restoreFont();
         longDone = null;
         longTitle = null;
         updateVisibility();

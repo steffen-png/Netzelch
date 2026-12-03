@@ -68,6 +68,9 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   Die erkannte Seitenstruktur liegt zur Fehlersuche in `Download/Trainingsapp/seitenstruktur.txt`.
 - Jeder lange Screenshot schreibt ein Protokoll nach `Download/Trainingsapp/protokoll.txt` (Gerät, Bildgröße,
   jede Aufnahme, Verschiebung, Wischgesten, Grund für das Ende, Fehler) – zur Fehlersuche.
+- „Schrift beim Aufnehmen verkleinern“ (Einstellungen): Während eines langen Screenshots oder einer Serie wird
+  die Schriftgröße des Systems auf 85/75/65 % gestellt und danach zurückgesetzt, damit lange Titel nicht mit „…“
+  enden. Braucht die Erlaubnis „Systemeinstellungen ändern“.
 - Ziehen: Knopf verschieben (die Position bleibt gespeichert).
 - Upload-Status am Knopf (oben rechts): orange Zahl = so viele Bilder warten bzw. werden hochgeladen
   (blinkt beim Hochladen), grau = wartet auf Internet, rot „!“ = Fehler (Details in der App),
