@@ -475,6 +475,19 @@ public class ShotService extends AccessibilityService
         }
     }
 
+    /** Neues Protokoll mit Kopfzeile (Datum, Version, Gerät, Bildschirm, App). */
+    private void startLog(String what) {
+        synchronized (longLog) {
+            longLog.setLength(0);
+        }
+        longLogStart = android.os.SystemClock.uptimeMillis();
+        Rect scr = screen();
+        log(what + " " + new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.GERMANY).format(new Date())
+                + " · Version " + BuildInfo.version(this) + " · " + android.os.Build.MANUFACTURER + " "
+                + android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE + " · Bildschirm "
+                + scr.width() + "×" + scr.height() + " · App " + foreground + " · Liste " + scrollArea());
+    }
+
     private void log(String line) {
         synchronized (longLog) {
             long ms = android.os.SystemClock.uptimeMillis() - longLogStart;
@@ -498,15 +511,12 @@ public class ShotService extends AccessibilityService
             writeLog();
             return;
         }
-        synchronized (longLog) {
-            longLog.setLength(0);
+        // In der Serie läuft ein gemeinsames Protokoll für alle Teile weiter.
+        if (seqRunning) {
+            log("Teil " + (seqIndex + 1) + ": langer Screenshot · Liste " + scrollArea());
+        } else {
+            startLog("Langer Screenshot");
         }
-        longLogStart = android.os.SystemClock.uptimeMillis();
-        Rect scr = screen();
-        log("Start " + new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.GERMANY).format(new Date())
-                + " · Version " + BuildInfo.version(this) + " · " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
-                + " · Android " + android.os.Build.VERSION.RELEASE + " · Bildschirm " + scr.width() + "×"
-                + scr.height() + " · App " + foreground + " · Liste " + scrollArea());
         busy = true;
         longRunning = true;
         swipeRetries = 0;
@@ -934,9 +944,12 @@ public class ShotService extends AccessibilityService
      */
     private void startSequence() {
         if (busy || seqRunning) return;
+        startLog("Serie");
         List<String> titles = findParts();
+        log("Gefundene Teile: " + titles);
         saveTreeDump(titles);
         if (titles.isEmpty()) {
+            writeLog();
             failed("Keine Trainingsteile gefunden. Seitenstruktur liegt in Download/Trainingsapp.");
             return;
         }
@@ -954,12 +967,17 @@ public class ShotService extends AccessibilityService
 
     private void nextPart() {
         if (seqAbort || seqIndex >= seqTitles.size() || !foreground.equals(seqPackage)) {
+            log("Serie endet: " + (seqAbort ? "abgebrochen" : seqIndex >= seqTitles.size()
+                    ? "alle Teile erledigt" : "andere App im Vordergrund (" + foreground + ")"));
             finishSequence();
             return;
         }
+        log("Teil " + (seqIndex + 1) + ": nach oben scrollen");
         scrollToTop(() -> {
             String title = seqTitles.get(seqIndex);
-            if (!clickPart(title)) {
+            boolean clicked = clickPart(title);
+            log("Teil " + (seqIndex + 1) + ": „" + title + "“ antippen → " + (clicked ? "ok" : "NICHT GEFUNDEN"));
+            if (!clicked) {
                 seqIndex++;
                 nextPart();
                 return;
@@ -967,6 +985,7 @@ public class ShotService extends AccessibilityService
             // Warten, bis der Teil geladen ist, dann noch einmal ganz nach oben.
             handler.postDelayed(() -> scrollToTop(() -> {
                 if (seqAbort) {
+                    log("Serie abgebrochen vor der Aufnahme");
                     finishSequence();
                     return;
                 }
@@ -985,6 +1004,8 @@ public class ShotService extends AccessibilityService
         boolean aborted = seqAbort || seqIndex < seqTitles.size();
         seqRunning = false;
         restoreFont();
+        log("Serie fertig: " + seqDoneCount + " von " + seqTitles.size() + " Teilen");
+        writeLog();
         longDone = null;
         longTitle = null;
         updateVisibility();
@@ -1083,6 +1104,7 @@ public class ShotService extends AccessibilityService
     private void scrollToTop(Runnable then) {
         AccessibilityNodeInfo list = largestScrollable(appRoot(), null, new int[]{0});
         if (list == null) {
+            log("  keine scrollbare Liste gefunden, wische nach unten");
             // Keine scrollbare Liste gefunden: dreimal kräftig nach unten wischen.
             fling(3, then);
             return;
@@ -1095,6 +1117,7 @@ public class ShotService extends AccessibilityService
         boolean canGoBack = list.getActionList().contains(
                 AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
         if (!canGoBack || step >= 40 || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            log("  oben nach " + step + " Schritten" + (canGoBack ? " (Liste meldet: weiter möglich)" : ""));
             handler.postDelayed(then, 600);
             return;
         }
@@ -1120,6 +1143,7 @@ public class ShotService extends AccessibilityService
 
             @Override
             public void onCancelled(GestureDescription d) {
+                log("  Wischen nach oben abgebrochen");
                 seqAbort = true;
                 handler.post(then);
             }
