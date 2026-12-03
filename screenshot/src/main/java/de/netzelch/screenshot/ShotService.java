@@ -838,6 +838,7 @@ public class ShotService extends AccessibilityService
         handler.post(() -> {
             longRunning = false;
             if (!seqRunning) restoreFont();
+            syncForeground();
             updateVisibility();
             if (image == null) {
                 failed("Zu wenig Speicher für das lange Bild.");
@@ -959,16 +960,20 @@ public class ShotService extends AccessibilityService
         seqIndex = 0;
         seqDoneCount = 0;
         seqDate = findDate();
-        seqPackage = foreground;
+        seqPackage = appPackage() != null ? appPackage() : foreground;
         vibrate(60);
         updateVisibility();
         applySmallFont(() -> handler.postDelayed(this::nextPart, 300));
     }
 
     private void nextPart() {
-        if (seqAbort || seqIndex >= seqTitles.size() || !foreground.equals(seqPackage)) {
+        // Welche App wirklich vorn ist, steht im Fenster selbst. Die Fensterwechsel-Meldungen
+        // sind unzuverlässig: Beim Ändern der Schriftgröße meldet Android z. B. kurz andere Fenster.
+        String front = appPackage();
+        boolean otherApp = front != null && !front.equals(seqPackage);
+        if (seqAbort || seqIndex >= seqTitles.size() || otherApp) {
             log("Serie endet: " + (seqAbort ? "abgebrochen" : seqIndex >= seqTitles.size()
-                    ? "alle Teile erledigt" : "andere App im Vordergrund (" + foreground + ")"));
+                    ? "alle Teile erledigt" : "andere App im Vordergrund (" + front + ")"));
             finishSequence();
             return;
         }
@@ -1006,6 +1011,7 @@ public class ShotService extends AccessibilityService
         restoreFont();
         log("Serie fertig: " + seqDoneCount + " von " + seqTitles.size() + " Teilen");
         writeLog();
+        syncForeground();
         longDone = null;
         longTitle = null;
         updateVisibility();
@@ -1178,6 +1184,19 @@ public class ShotService extends AccessibilityService
         Rect s = screen();
         r.intersect(s);
         return r.width() >= s.width() / 4 && r.height() >= s.height() / 2 ? r : null;
+    }
+
+    /** Vordergrund-App aus dem echten Fenster übernehmen (nach Schriftwechsel o. Ä.). */
+    private void syncForeground() {
+        String p = appPackage();
+        if (p != null && isApp(p)) foreground = p;
+    }
+
+    /** Paketname der App, deren Fenster gerade vorn ist, oder null. */
+    private String appPackage() {
+        AccessibilityNodeInfo root = appRoot();
+        CharSequence p = root == null ? null : root.getPackageName();
+        return p == null ? null : p.toString();
     }
 
     /** Hauptfenster der App im Vordergrund. */
