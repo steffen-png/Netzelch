@@ -47,3 +47,23 @@ Zeitgeber für eine Reanimation mit großen Kacheln:
 Download: https://github.com/steffen-png/Netzelch/releases/download/reanimation/Reanimation.apk
 
 Die App ist eine Merkhilfe und ersetzt keine Leitlinie oder Ausbildung.
+
+# Tickets – dritte App (Modul `tickets`)
+
+Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeigen.
+
+- **Hinzufügen:** „+ Ticket hinzufügen“ und PDF, Screenshot oder Foto wählen (auch mehrere Dateien
+  auf einmal, z. B. Tickets für mehrere Personen). Oder in Mail, Browser oder Galerie
+  „Teilen → Tickets“ bzw. „Öffnen mit → Tickets“.
+- Die App sucht automatisch QR-, Aztec-, PDF417-, Data-Matrix- und Strichcodes auf allen Seiten.
+  Danach nur noch Name und Datum eintragen (optional Uhrzeit und mehrtägig, z. B. Festival).
+- **Vorzeigen:** Ticket antippen. Der Code erscheint groß bei voller Helligkeit, das Display bleibt an.
+  Mehrere Codes: wischen oder „Nächster“. „Ganzes Ticket anzeigen“ zeigt die Seiten mit Zoom
+  (zwei Finger oder doppelt tippen).
+- Der Code wird gestochen scharf neu gezeichnet, wenn sein Inhalt dabei garantiert gleich bleibt
+  (Probelesen). Sonst – z. B. bei Binärdaten wie DB-Tickets – zeigt die App den Ausschnitt aus dem Original.
+- **Ablauf:** Am Morgen nach dem (letzten) Veranstaltungstag um 6 Uhr wird das Ticket samt Bildern gelöscht.
+- Ticket lange drücken: bearbeiten oder löschen. „⚙“: Version und Update.
+- Alles liegt nur im privaten App-Speicher, Internet braucht nur die Update-Prüfung.
+
+Download: https://github.com/steffen-png/Netzelch/releases/download/tickets/Tickets.apk

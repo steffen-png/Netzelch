@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App-Icon: Eintrittskarte mit QR-Code -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#1B1F2A"
+        android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <!-- Karte mit halbrunden Kerben links und rechts -->
+    <path
+        android:fillColor="#F2A541"
+        android:pathData="M22,30h64v18a6,6 0,0 0,0 12v18h-64v-18a6,6 0,0 0,0 -12z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1B1F2A"
+        android:strokeWidth="2"
+        android:pathData="M64,34v4M64,42v4M64,50v4M64,58v4M64,66v4M64,74v2" />
+    <!-- QR-Code -->
+    <path
+        android:fillColor="#1B1F2A"
+        android:pathData="M30,41h26v26h-26z" />
+    <path
+        android:fillColor="#F2A541"
+        android:pathData="M32,43h8v8h-8zM46,43h8v8h-8zM32,57h8v8h-8zM43,53h3v3h-3zM47,57h3v3h-3zM51,53h3v3h-3zM43,61h3v4h-3zM51,61h3v4h-3z" />
+    <path
+        android:fillColor="#1B1F2A"
+        android:pathData="M34,45h4v4h-4zM48,45h4v4h-4zM34,59h4v4h-4z" />
+    <path
+        android:fillColor="#1B1F2A"
+        android:pathData="M70,44h10v4h-10zM70,52h10v4h-10zM70,60h6v4h-6z" />
+</vector>

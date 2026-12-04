@@ -1,0 +1,44 @@
+plugins {
+    id "com.android.application"
+}
+
+def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+
+android {
+    namespace "de.netzelch.tickets"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "de.netzelch.tickets"
+        minSdk 26
+        targetSdk 35
+        versionCode buildNumber
+        versionName "1.${buildNumber}"
+    }
+
+    // Derselbe Schlüssel wie die anderen Apps, damit Updates akzeptiert werden.
+    signingConfigs {
+        shared {
+            storeFile file("../app/netzelch.keystore")
+            storePassword "netzelch"
+            keyAlias "netzelch"
+            keyPassword "netzelch"
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Codes im Ticket erkennen und gestochen scharf neu zeichnen
+    implementation "com.google.zxing:core:3.5.3"
+}
