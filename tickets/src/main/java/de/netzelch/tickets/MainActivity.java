@@ -363,8 +363,14 @@ public class MainActivity extends Activity {
             }
             if (t.pages.size() > 1) found += "  ·  " + t.pages.size() + " Seiten";
             TextView info = Ui.text(this, found, 14, true, color);
-            info.setPadding(0, 0, 0, dp(12));
+            info.setPadding(0, 0, 0, t.dateDetected ? dp(4) : dp(12));
             box.addView(info);
+            if (t.dateDetected) {
+                TextView dateInfo = Ui.text(this, "✓ Datum aus dem Ticket gelesen – bitte kurz prüfen",
+                        14, true, Ui.TODAY);
+                dateInfo.setPadding(0, 0, 0, dp(12));
+                box.addView(dateInfo);
+            }
         }
 
         box.addView(label("Veranstaltung"));

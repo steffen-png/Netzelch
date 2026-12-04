@@ -29,6 +29,8 @@ final class Ticket {
     final List<Code> codes = new ArrayList<>();
     /** Vorschaubild im Ticket-Ordner, oder leer. */
     String thumb = "";
+    /** Nur beim Import: Datum wurde aus dem Ticket gelesen (nicht gespeichert). */
+    boolean dateDetected;
 
     LocalDate lastDay() {
         return endDate != null && endDate.isAfter(date) ? endDate : date;

@@ -34,8 +34,8 @@ public class TicketActivity extends Activity {
 
     private View codePane, pagePane;
     private ImageView codeImage;
-    private TextView codeCaption, codeText, pageCaption;
-    private Button prevCode, nextCode, toggle;
+    private TextView codeCaption, codeText, pageCaption, pageHint;
+    private Button prevCode, nextCode, prevPage, nextPage, toggle;
     private ZoomView zoom;
 
     @Override
@@ -217,10 +217,26 @@ public class TicketActivity extends Activity {
         zoom = new ZoomView(this);
         zoom.setSwipeListener(dir -> showPage(pageIndex + dir));
         pane.addView(zoom, new LinearLayout.LayoutParams(-1, 0, 1));
-        pageCaption = Ui.text(this, "", 13, false, Ui.MUTED);
+        // Blättern: Pfeil-Knöpfe links und rechts, dazwischen die Seitenzahl.
+        LinearLayout nav = new LinearLayout(this);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        nav.setPadding(0, dp(10), 0, 0);
+        prevPage = Ui.button(this, "‹  Zurück", Ui.CARD, Color.WHITE);
+        nextPage = Ui.button(this, "Weiter  ›", Ui.CARD, Color.WHITE);
+        prevPage.setOnClickListener(v -> showPage(pageIndex - 1));
+        nextPage.setOnClickListener(v -> showPage(pageIndex + 1));
+        pageCaption = Ui.text(this, "", 15, true, Color.WHITE);
         pageCaption.setGravity(Gravity.CENTER);
-        pageCaption.setPadding(0, dp(8), 0, 0);
-        pane.addView(pageCaption, new LinearLayout.LayoutParams(-1, -2));
+        nav.addView(prevPage, new LinearLayout.LayoutParams(0, dp(50), 1));
+        nav.addView(pageCaption, new LinearLayout.LayoutParams(dp(96), -2));
+        nav.addView(nextPage, new LinearLayout.LayoutParams(0, dp(50), 1));
+        pane.addView(nav, new LinearLayout.LayoutParams(-1, -2));
+
+        pageHint = Ui.text(this, "Zum Vergrößern doppelt tippen oder mit zwei Fingern ziehen",
+                12, false, Ui.MUTED);
+        pageHint.setGravity(Gravity.CENTER);
+        pageHint.setPadding(0, dp(6), 0, 0);
+        pane.addView(pageHint, new LinearLayout.LayoutParams(-1, -2));
         return pane;
     }
 
@@ -239,8 +255,15 @@ public class TicketActivity extends Activity {
             zoom.setBitmap(BitmapFactory.decodeFile(new File(dir, ticket.pages.get(index)).getPath(), o));
         }
         int n = ticket.pages.size();
-        pageCaption.setText((n > 1 ? "Seite " + (index + 1) + " von " + n + " · wischen zum Blättern · " : "")
-                + "zum Vergrößern doppelt tippen");
+        boolean several = n > 1;
+        prevPage.setVisibility(several ? View.VISIBLE : View.GONE);
+        nextPage.setVisibility(several ? View.VISIBLE : View.GONE);
+        pageCaption.setVisibility(several ? View.VISIBLE : View.GONE);
+        pageCaption.setText((index + 1) + " / " + n);
+        prevPage.setEnabled(index > 0);
+        nextPage.setEnabled(index < n - 1);
+        prevPage.setAlpha(index > 0 ? 1f : 0.35f);
+        nextPage.setAlpha(index < n - 1 ? 1f : 0.35f);
     }
 
     @Override

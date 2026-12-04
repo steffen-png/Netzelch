@@ -56,10 +56,12 @@ Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeige
   auf einmal, z. B. Tickets für mehrere Personen). Oder in Mail, Browser oder Galerie
   „Teilen → Tickets“ bzw. „Öffnen mit → Tickets“.
 - Die App sucht automatisch QR-, Aztec-, PDF417-, Data-Matrix- und Strichcodes auf allen Seiten.
-  Danach nur noch Name und Datum eintragen (optional Uhrzeit und mehrtägig, z. B. Festival).
+- **Datum automatisch:** Eine Texterkennung (Google ML Kit, offline in der App) liest die ersten
+  Seiten und sucht das Veranstaltungsdatum samt Beginn-Uhrzeit, auch Festival-Zeiträume.
+  Kauf-, Bestell- und vergangene Daten werden ignoriert. Danach nur Name prüfen und speichern.
 - **Vorzeigen:** Ticket antippen. Der Code erscheint groß bei voller Helligkeit, das Display bleibt an.
   Mehrere Codes: wischen oder „Nächster“. „Ganzes Ticket anzeigen“ zeigt die Seiten mit Zoom
-  (zwei Finger oder doppelt tippen).
+  (zwei Finger oder doppelt tippen), blättern mit „‹ Zurück“ / „Weiter ›“ oder Wischen.
 - Der Code wird gestochen scharf neu gezeichnet, wenn sein Inhalt dabei garantiert gleich bleibt
   (Probelesen). Sonst – z. B. bei Binärdaten wie DB-Tickets – zeigt die App den Ausschnitt aus dem Original.
 - **Ablauf:** Am Morgen nach dem (letzten) Veranstaltungstag um 6 Uhr wird das Ticket samt Bildern gelöscht.

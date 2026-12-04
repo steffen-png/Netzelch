@@ -36,6 +36,8 @@ final class Importer {
     private static final int MAX_SIDE = 3200;
     private static final int MAX_PAGES = 30;
     private static final int THUMB = 240;
+    /** So viele Seiten werden nach dem Datum durchsucht. */
+    private static final int TEXT_PAGES = 2;
 
     interface Progress {
         void update(String message);
@@ -48,34 +50,49 @@ final class Importer {
             throws IOException {
         if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("Kein Speicherplatz");
         ContentResolver resolver = context.getContentResolver();
+        LocalDate fileDate = null;
+        StringBuilder text = new StringBuilder();
 
-        for (int i = 0; i < uris.size(); i++) {
-            Uri uri = uris.get(i);
-            String name = displayName(resolver, uri);
-            String type = resolver.getType(uri);
-            boolean pdf = "application/pdf".equals(type)
-                    || (name != null && name.toLowerCase(Locale.ROOT).endsWith(".pdf"));
-            String prefix = uris.size() > 1 ? "Datei " + (i + 1) + " von " + uris.size() + ": " : "";
+        try (TextReader reader = new TextReader()) {
+            for (int i = 0; i < uris.size(); i++) {
+                Uri uri = uris.get(i);
+                String name = displayName(resolver, uri);
+                String type = resolver.getType(uri);
+                boolean pdf = "application/pdf".equals(type)
+                        || (name != null && name.toLowerCase(Locale.ROOT).endsWith(".pdf"));
+                String prefix = uris.size() > 1 ? "Datei " + (i + 1) + " von " + uris.size() + ": " : "";
 
-            if (ticket.title.isEmpty() && name != null) ticket.title = titleFromName(name);
-            if (ticket.date == null && name != null) ticket.date = dateFromName(name);
+                if (ticket.title.isEmpty() && name != null) ticket.title = titleFromName(name);
+                if (fileDate == null && name != null) fileDate = dateFromName(name);
 
-            if (pdf) {
-                importPdf(context, uri, ticket, dir, progress, prefix);
-            } else {
-                progress.update(prefix + "Bild wird gelesen …");
-                Bitmap bmp = decodeImage(resolver, uri);
-                addPage(bmp, ticket, dir, false);
-                bmp.recycle();
+                if (pdf) {
+                    importPdf(context, uri, ticket, dir, progress, prefix, reader, text);
+                } else {
+                    progress.update(prefix + "Bild wird gelesen …");
+                    Bitmap bmp = decodeImage(resolver, uri);
+                    addPage(bmp, ticket, dir, false, reader, text);
+                    bmp.recycle();
+                }
+                if (ticket.pages.size() >= MAX_PAGES) break;
             }
-            if (ticket.pages.size() >= MAX_PAGES) break;
         }
         if (ticket.pages.isEmpty()) throw new IOException("Die Datei enthält keine Seiten.");
+
+        // Datum aus dem Ticket-Text, sonst aus dem Dateinamen.
+        DateFinder.Result found = DateFinder.find(text.toString(), LocalDate.now());
+        if (found != null) {
+            ticket.date = found.date;
+            ticket.endDate = found.end;
+            ticket.time = found.time;
+            ticket.dateDetected = true;
+        } else {
+            ticket.date = fileDate;
+        }
         writeThumbnail(ticket, dir);
     }
 
     private static void importPdf(Context context, Uri uri, Ticket ticket, File dir, Progress progress,
-                                  String prefix) throws IOException {
+                                  String prefix, TextReader reader, StringBuilder text) throws IOException {
         // PdfRenderer braucht eine Datei, in der er springen kann: erst kopieren.
         File tmp = new File(context.getCacheDir(), "import.pdf");
         try (InputStream in = context.getContentResolver().openInputStream(uri);
@@ -101,7 +118,7 @@ final class Importer {
                     Matrix m = new Matrix();
                     m.setScale(scale, scale);
                     page.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                    addPage(bmp, ticket, dir, true);
+                    addPage(bmp, ticket, dir, true, reader, text);
                     bmp.recycle();
                 }
             }
@@ -114,7 +131,8 @@ final class Importer {
     }
 
     /** Speichert die Seite und hängt die gefundenen Codes an. */
-    private static void addPage(Bitmap bmp, Ticket ticket, File dir, boolean png) throws IOException {
+    private static void addPage(Bitmap bmp, Ticket ticket, File dir, boolean png,
+                                TextReader reader, StringBuilder text) throws IOException {
         int index = ticket.pages.size();
         String file = "page" + index + (png ? ".png" : ".jpg");
         try (OutputStream out = new FileOutputStream(new File(dir, file))) {
@@ -123,6 +141,9 @@ final class Importer {
             }
         }
         ticket.pages.add(file);
+
+        // Text der ersten Seiten lesen: dort steht das Datum.
+        if (index < TEXT_PAGES) text.append(reader.read(bmp)).append('\n');
 
         int w = bmp.getWidth(), h = bmp.getHeight();
         int[] px = new int[w * h];

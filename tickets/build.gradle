@@ -14,6 +14,10 @@ android {
         targetSdk 35
         versionCode buildNumber
         versionName "1.${buildNumber}"
+        // Texterkennung bringt Maschinencode mit: nur für Handys (ARM) und den Emulator (x86_64).
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
+        }
     }
 
     // Derselbe Schlüssel wie die anderen Apps, damit Updates akzeptiert werden.
@@ -41,4 +45,6 @@ android {
 dependencies {
     // Codes im Ticket erkennen und gestochen scharf neu zeichnen
     implementation "com.google.zxing:core:3.5.3"
+    // Texterkennung (offline, Modell in der App) für das Datum auf dem Ticket
+    implementation "com.google.mlkit:text-recognition:16.0.1"
 }
