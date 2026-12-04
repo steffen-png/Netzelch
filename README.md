@@ -62,6 +62,9 @@ Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeige
 - **Vorzeigen:** Ticket antippen. Der Code erscheint groß bei voller Helligkeit, das Display bleibt an.
   Mehrere Codes: wischen oder „Nächster“. „Ganzes Ticket anzeigen“ zeigt die Seiten mit Zoom
   (zwei Finger oder doppelt tippen), blättern mit „‹ Zurück“ / „Weiter ›“ oder Wischen.
+  Zoom und Position bleiben beim Blättern erhalten.
+- Code kleiner/größer: „−“ / „+“ neben der Beschriftung oder mit zwei Fingern. Die Größe wird gemerkt
+  (manche Scanner lesen kleinere Codes besser).
 - Der Code wird gestochen scharf neu gezeichnet, wenn sein Inhalt dabei garantiert gleich bleibt
   (Probelesen). Sonst – z. B. bei Binärdaten wie DB-Tickets – zeigt die App den Ausschnitt aus dem Original.
 - **Ablauf:** Am Morgen nach dem (letzten) Veranstaltungstag um 6 Uhr wird das Ticket samt Bildern gelöscht.

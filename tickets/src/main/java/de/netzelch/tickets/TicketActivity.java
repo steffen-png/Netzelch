@@ -1,6 +1,7 @@
 package de.netzelch.tickets;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -9,6 +10,7 @@ import android.util.DisplayMetrics;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -30,12 +32,20 @@ public class TicketActivity extends Activity {
     private Ticket ticket;
     private File dir;
     private int codeIndex, pageIndex;
+    private int loadedPage = -1;
+    /** Größe des Codes als Anteil der Bildschirmbreite (0,25 … 1), wird gemerkt. */
+    private float codeSize = 1f;
+    private float renderedSize = -1f;
+    private SharedPreferences prefs;
     private boolean showingPages;
 
     private View codePane, pagePane;
     private ImageView codeImage;
     private TextView codeCaption, codeText, pageCaption, pageHint;
-    private Button prevCode, nextCode, prevPage, nextPage, toggle;
+    private Button prevCode, nextCode, prevPage, nextPage, toggle, smaller, bigger;
+    private Bitmap cropCache;
+    private int cropCacheIndex = -1;
+    private static final float MIN_CODE_SIZE = 0.25f;
     private ZoomView zoom;
 
     @Override
@@ -48,6 +58,8 @@ public class TicketActivity extends Activity {
             return;
         }
         dir = store.dir(ticket.id);
+        prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        codeSize = prefs.getFloat("codeSize", 1f);
 
         // Volle Helligkeit und Display an: so lesen Scanner den Code zuverlässig.
         WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -117,12 +129,23 @@ public class TicketActivity extends Activity {
         codeImage = new ImageView(this);
         codeImage.setScaleType(ImageView.ScaleType.CENTER);
         card.addView(codeImage, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        pane.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        // Die weiße Karte wächst und schrumpft mit dem Code.
+        pane.addView(card, new LinearLayout.LayoutParams(-2, -2));
 
+        // Größe: „−“ / „+“ neben der Beschriftung, oder mit zwei Fingern ziehen.
+        LinearLayout captionRow = new LinearLayout(this);
+        captionRow.setGravity(Gravity.CENTER_VERTICAL);
+        captionRow.setPadding(0, dp(14), 0, 0);
+        smaller = sizeButton("−");
+        bigger = sizeButton("+");
+        smaller.setOnClickListener(v -> setCodeSize(codeSize / 1.25f));
+        bigger.setOnClickListener(v -> setCodeSize(codeSize * 1.25f));
         codeCaption = Ui.text(this, "", 16, true, Color.WHITE);
         codeCaption.setGravity(Gravity.CENTER);
-        codeCaption.setPadding(0, dp(16), 0, 0);
-        pane.addView(codeCaption, new LinearLayout.LayoutParams(-1, -2));
+        captionRow.addView(smaller, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        captionRow.addView(codeCaption, new LinearLayout.LayoutParams(0, -2, 1));
+        captionRow.addView(bigger, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        pane.addView(captionRow, new LinearLayout.LayoutParams(-1, -2));
 
         codeText = Ui.text(this, "", 13, false, Ui.MUTED);
         codeText.setGravity(Gravity.CENTER);
@@ -159,8 +182,41 @@ public class TicketActivity extends Activity {
                 return true;
             }
         });
-        pane.setOnTouchListener((v, e) -> swipe.onTouchEvent(e));
+        ScaleGestureDetector pinch = new ScaleGestureDetector(this,
+                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    @Override
+                    public boolean onScale(ScaleGestureDetector d) {
+                        setCodeSize(codeSize * d.getScaleFactor());
+                        return true;
+                    }
+                });
+        boolean[] pinched = {false};
+        pane.setOnTouchListener((v, e) -> {
+            pinch.onTouchEvent(e);
+            // Nach dem Ziehen mit zwei Fingern nicht versehentlich zum nächsten Code wischen.
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) pinched[0] = false;
+            if (pinch.isInProgress() || e.getPointerCount() > 1) pinched[0] = true;
+            if (!pinched[0]) swipe.onTouchEvent(e);
+            return true;
+        });
         return pane;
+    }
+
+    private Button sizeButton(String label) {
+        Button b = Ui.button(this, label, Ui.CARD, Color.WHITE);
+        b.setTextSize(22);
+        b.setPadding(0, 0, 0, 0);
+        b.setBackground(Ui.round(Ui.CARD, dp(24)));
+        return b;
+    }
+
+    private void setCodeSize(float size) {
+        codeSize = Math.max(MIN_CODE_SIZE, Math.min(1f, size));
+        prefs.edit().putFloat("codeSize", codeSize).apply();
+        // Neu zeichnen erst bei spürbarer Änderung, damit das Ziehen flüssig bleibt.
+        if (Math.abs(codeSize - renderedSize) > 0.02f || codeSize == 1f || codeSize == MIN_CODE_SIZE) {
+            renderCode();
+        }
     }
 
     private void showCode(int index) {
@@ -173,13 +229,7 @@ public class TicketActivity extends Activity {
         toggle.setText("Ganzes Ticket anzeigen");
 
         Ticket.Code code = ticket.codes.get(index);
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        int maxW = dm.widthPixels - dp(32) - dp(44);
-        int maxH = Math.round(dm.heightPixels * 0.5f);
-
-        Bitmap bmp = code.content != null ? CodeImages.render(code, maxW, maxH) : null;
-        if (bmp == null) bmp = fit(CodeImages.crop(dir, ticket, code), maxW, maxH);
-        codeImage.setImageBitmap(bmp);
+        renderCode();
 
         int n = ticket.codes.size();
         codeCaption.setText(n > 1 ? Codes.label(code.format) + " " + (index + 1) + " von " + n
@@ -194,6 +244,29 @@ public class TicketActivity extends Activity {
         nextCode.setEnabled(index < n - 1);
         prevCode.setAlpha(index > 0 ? 1f : 0.35f);
         nextCode.setAlpha(index < n - 1 ? 1f : 0.35f);
+    }
+
+    /** Zeichnet den aktuellen Code in der gewählten Größe, immer mit scharfen Kanten. */
+    private void renderCode() {
+        Ticket.Code code = ticket.codes.get(codeIndex);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int maxW = Math.max(dp(60), Math.round((dm.widthPixels - dp(32) - dp(44)) * codeSize));
+        int maxH = Math.max(dp(60), Math.round(dm.heightPixels * 0.5f * codeSize));
+
+        Bitmap bmp = code.content != null ? CodeImages.render(code, maxW, maxH) : null;
+        if (bmp == null) {
+            if (cropCache == null || cropCacheIndex != codeIndex) {
+                cropCache = CodeImages.crop(dir, ticket, code);
+                cropCacheIndex = codeIndex;
+            }
+            bmp = fit(cropCache, maxW, maxH);
+        }
+        codeImage.setImageBitmap(bmp);
+        renderedSize = codeSize;
+        smaller.setEnabled(codeSize > MIN_CODE_SIZE);
+        smaller.setAlpha(codeSize > MIN_CODE_SIZE ? 1f : 0.35f);
+        bigger.setEnabled(codeSize < 1f);
+        bigger.setAlpha(codeSize < 1f ? 1f : 0.35f);
     }
 
     /** Vergrößert den Ausschnitt mit harten Pixelkanten, damit der Code scharf bleibt. */
@@ -242,7 +315,7 @@ public class TicketActivity extends Activity {
 
     private void showPage(int index) {
         index = Math.max(0, Math.min(ticket.pages.size() - 1, index));
-        boolean changed = index != pageIndex || !showingPages || zoom == null;
+        boolean changed = index != loadedPage;
         pageIndex = index;
         showingPages = true;
         codePane.setVisibility(View.GONE);
@@ -252,7 +325,11 @@ public class TicketActivity extends Activity {
         if (changed) {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inPreferredConfig = Bitmap.Config.RGB_565;
-            zoom.setBitmap(BitmapFactory.decodeFile(new File(dir, ticket.pages.get(index)).getPath(), o));
+            Bitmap page = BitmapFactory.decodeFile(new File(dir, ticket.pages.get(index)).getPath(), o);
+            // Zoom und Position mitnehmen, wenn schon eine Seite zu sehen war.
+            if (loadedPage >= 0) zoom.setBitmapKeepView(page);
+            else zoom.setBitmap(page);
+            loadedPage = index;
         }
         int n = ticket.pages.size();
         boolean several = n > 1;

@@ -87,6 +87,33 @@ final class ZoomView extends View {
         reset();
     }
 
+    /**
+     * Neue Seite mit gleichem Zoom und an derselben Stelle (relativ zur Seitengröße),
+     * damit man beim Blättern z. B. auf jeder Seite denselben Bereich sieht.
+     */
+    void setBitmapKeepView(Bitmap b) {
+        if (bitmap == null || b == null || getWidth() == 0 || !isZoomed()) {
+            setBitmap(b);
+            return;
+        }
+        float zoom = scale / fitScale;
+        // Welche Stelle der alten Seite liegt gerade in der Mitte des Bildschirms?
+        float[] center = {getWidth() / 2f, getHeight() / 2f};
+        Matrix inverse = new Matrix();
+        matrix.invert(inverse);
+        inverse.mapPoints(center);
+        float nx = center[0] / bitmap.getWidth(), ny = center[1] / bitmap.getHeight();
+
+        bitmap = b;
+        reset();
+        scale = fitScale * zoom;
+        matrix.setScale(scale, scale);
+        matrix.postTranslate(getWidth() / 2f - nx * b.getWidth() * scale,
+                getHeight() / 2f - ny * b.getHeight() * scale);
+        fixBounds();
+        invalidate();
+    }
+
     boolean isZoomed() {
         return scale > fitScale * 1.02f;
     }
