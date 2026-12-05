@@ -81,6 +81,140 @@ final class TicketStore {
         deleteRecursive(dir(id));
     }
 
+    /** Ergebnis von {@link #merge}: neu hinzugekommene und schon vorhandene Codes. */
+    static final class MergeResult {
+        int added, duplicates;
+        boolean nothingNew;
+    }
+
+    /**
+     * Hängt {@code source} an {@code target} an: Seitenbilder werden in den Ordner des Ziels
+     * verschoben, Codes kommen hinten dazu. Codes, die das Ziel schon hat, werden übersprungen.
+     * Bringt die Quelle gar nichts Neues (dasselbe Ticket noch einmal), wird sie nur verworfen.
+     * Danach ist {@code source} gelöscht und {@code target} gespeichert.
+     */
+    synchronized MergeResult merge(Ticket target, Ticket source) throws IOException {
+        MergeResult r = new MergeResult();
+        java.util.Set<String> known = new HashSet<>();
+        for (Ticket.Code c : target.codes) known.add(codeKey(c));
+        for (Ticket.Code c : source.codes) {
+            if (known.contains(codeKey(c))) r.duplicates++;
+            else r.added++;
+        }
+        r.nothingNew = !source.codes.isEmpty() && r.added == 0;
+
+        if (!r.nothingNew) {
+            File from = dir(source.id), to = dir(target.id);
+            int[] newIndex = new int[source.pages.size()];
+            for (int i = 0; i < source.pages.size(); i++) {
+                String name = source.pages.get(i);
+                String ext = name.substring(name.lastIndexOf('.'));
+                int n = target.pages.size();
+                String fresh;
+                do {
+                    fresh = "page" + n++ + ext;
+                } while (new File(to, fresh).exists());
+                if (!new File(from, name).renameTo(new File(to, fresh))) {
+                    throw new IOException("Seite konnte nicht übernommen werden.");
+                }
+                newIndex[i] = target.pages.size();
+                target.pages.add(fresh);
+            }
+            for (Ticket.Code c : source.codes) {
+                if (!known.add(codeKey(c))) continue;
+                c.page = newIndex[c.page];
+                target.codes.add(c);
+            }
+            if (target.thumb.isEmpty() && !source.thumb.isEmpty()
+                    && new File(from, source.thumb).renameTo(new File(to, "thumb.png"))) {
+                target.thumb = "thumb.png";
+            }
+            if (target.title.isEmpty()) target.title = source.title;
+            if (target.time.isEmpty()) target.time = source.time;
+            if (source.endDate != null && source.endDate.isAfter(target.lastDay())) target.endDate = source.endDate;
+        }
+        put(target);
+        delete(source.id);
+        return r;
+    }
+
+    private static String codeKey(Ticket.Code c) {
+        return c.format + "\u0000" + (c.content != null ? c.content : c.text);
+    }
+
+    /**
+     * Gleiche Veranstaltung? Namen werden vereinfacht verglichen (Groß-/Kleinschreibung,
+     * Umlaute, Satzzeichen); es reicht, wenn einer im anderen steckt oder die Hälfte der Wörter passt.
+     */
+    static boolean sameEvent(String a, String b) {
+        String x = normalize(a), y = normalize(b);
+        if (x.isEmpty() || y.isEmpty()) return false;
+        if (x.equals(y) || x.contains(y) || y.contains(x)) return true;
+        Set<String> wx = words(x), wy = words(y);
+        if (wx.isEmpty() || wy.isEmpty()) return false;
+        int common = 0;
+        for (String w : wx) if (wy.contains(w)) common++;
+        return common * 2 >= Math.min(wx.size(), wy.size());
+    }
+
+    private static String normalize(String s) {
+        if (s == null) return "";
+        String t = s.toLowerCase(java.util.Locale.GERMANY)
+                .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss");
+        return t.replaceAll("[^a-z0-9]+", " ").trim();
+    }
+
+    private static Set<String> words(String s) {
+        Set<String> out = new HashSet<>();
+        // Füllwörter zählen nicht, sonst wäre „Ticket für X“ gleich „Ticket für Y“.
+        Set<String> filler = new HashSet<>(java.util.Arrays.asList(
+                "ticket", "tickets", "eintrittskarte", "karte", "der", "die", "das", "und", "the", "and",
+                "fuer", "for", "mit", "von", "im", "in", "am", "an", "e", "eticket", "pdf"));
+        for (String w : s.split(" ")) {
+            if (w.length() >= 2 && !filler.contains(w)) out.add(w);
+        }
+        return out;
+    }
+
+    /** Andere gespeicherte Tickets mit demselben ersten Tag. */
+    synchronized List<Ticket> sameDay(Ticket t) {
+        List<Ticket> out = new ArrayList<>();
+        for (Ticket o : load()) {
+            if (!o.id.equals(t.id) && o.date.equals(t.date)) out.add(o);
+        }
+        return out;
+    }
+
+    /**
+     * Fasst gespeicherte Tickets zusammen, die am selben Tag stattfinden und gleich heißen
+     * (z. B. aus einer älteren App-Version, als jedes Ticket einzeln gespeichert wurde).
+     */
+    synchronized int mergeExisting() {
+        int merged = 0;
+        boolean again = true;
+        while (again) {
+            again = false;
+            List<Ticket> list = load();
+            outer:
+            for (int i = 0; i < list.size(); i++) {
+                for (int j = i + 1; j < list.size(); j++) {
+                    Ticket a = list.get(i), b = list.get(j);
+                    if (a.date.equals(b.date) && sameEvent(a.title, b.title)) {
+                        try {
+                            merge(a, b);
+                            merged++;
+                            again = true;
+                        } catch (IOException ignored) {
+                            // dann bleiben sie eben getrennt
+                        }
+                        break outer;
+                    }
+                }
+            }
+        }
+        return merged;
+    }
+
     /** Löscht abgelaufene Tickets samt Bildern. Gibt die Anzahl zurück. */
     synchronized int removeExpired() {
         LocalDateTime now = LocalDateTime.now();

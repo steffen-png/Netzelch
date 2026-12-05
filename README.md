@@ -59,6 +59,9 @@ Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeige
 - **Datum automatisch:** Eine Texterkennung (Google ML Kit, offline in der App) liest die ersten
   Seiten und sucht das Veranstaltungsdatum samt Beginn-Uhrzeit, auch Festival-Zeiträume.
   Kauf-, Bestell- und vergangene Daten werden ignoriert. Danach nur Name prüfen und speichern.
+- **Zusammenfassen:** Ein neues Ticket am selben Tag wie ein gespeichertes und mit ähnlichem Namen
+  wird automatisch angehängt (wie ein Gruppenticket, „QR-Code 2 von 2“). Bei anderem Namen fragt die
+  App nach. Dasselbe Ticket ein zweites Mal wird erkannt und nicht doppelt gespeichert.
 - **Vorzeigen:** Ticket antippen. Der Code erscheint groß bei voller Helligkeit, das Display bleibt an.
   Mehrere Codes: wischen oder „Nächster“, mit Blätter-Animation (am Ende federt die Karte kurz). „Ganzes Ticket anzeigen“ zeigt die Seiten mit Zoom
   (zwei Finger oder doppelt tippen), blättern mit „‹ Zurück“ / „Weiter ›“ oder Wischen.

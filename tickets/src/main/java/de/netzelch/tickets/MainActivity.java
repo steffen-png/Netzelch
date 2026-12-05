@@ -64,6 +64,16 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         store = new TicketStore(this);
         store.removeOrphans();
+        // Einmalig: früher einzeln gespeicherte Tickets derselben Veranstaltung zusammenfassen.
+        android.content.SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        if (!prefs.getBoolean("mergedSameDay", false)) {
+            int merged = store.mergeExisting();
+            prefs.edit().putBoolean("mergedSameDay", true).apply();
+            if (merged > 0) {
+                toast(merged == 1 ? "Zwei Tickets derselben Veranstaltung wurden zusammengefasst."
+                        : merged + " Tickets wurden mit anderen derselben Veranstaltung zusammengefasst.");
+            }
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -503,19 +513,75 @@ public class MainActivity extends Activity {
                 toast("Dieses Datum ist schon vorbei.");
                 return;
             }
-            try {
-                store.put(t);
-            } catch (IOException e) {
-                toast("Speichern fehlgeschlagen.");
-                return;
-            }
             dialog.dismiss();
-            refresh();
-            if (isNew) toast("Ticket gespeichert.");
+            saveOrMerge(t, isNew);
         });
 
         // Ohne Datum gleich den Kalender öffnen: das ist meist der einzige nötige Schritt.
         if (isNew && date[0] == null) pickDate.run();
+    }
+
+    /**
+     * Speichert das Ticket. Gibt es am selben Tag schon eines zur selben Veranstaltung, wird das
+     * neue dort angehängt (wie ein Gruppenticket). Heißt es anders, entscheidet der Nutzer.
+     */
+    private void saveOrMerge(Ticket t, boolean isNew) {
+        List<Ticket> sameDay = store.sameDay(t);
+        for (Ticket other : sameDay) {
+            if (TicketStore.sameEvent(other.title, t.title)) {
+                mergeInto(other, t);
+                return;
+            }
+        }
+        if (sameDay.isEmpty()) {
+            save(t, isNew);
+            return;
+        }
+        String[] items = new String[sameDay.size() + 1];
+        for (int i = 0; i < sameDay.size(); i++) {
+            String name = sameDay.get(i).title.isEmpty() ? "Ticket" : sameDay.get(i).title;
+            items[i] = "Zu „" + name + "“ hinzufügen";
+        }
+        items[sameDay.size()] = "Als eigenes Ticket speichern";
+        new AlertDialog.Builder(this)
+                .setTitle("Am selben Tag gibt es schon ein Ticket")
+                .setItems(items, (d, which) -> {
+                    if (which < sameDay.size()) mergeInto(sameDay.get(which), t);
+                    else save(t, isNew);
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void save(Ticket t, boolean isNew) {
+        try {
+            store.put(t);
+        } catch (IOException e) {
+            toast("Speichern fehlgeschlagen.");
+            return;
+        }
+        refresh();
+        if (isNew) toast("Ticket gespeichert.");
+    }
+
+    private void mergeInto(Ticket target, Ticket source) {
+        TicketStore.MergeResult r;
+        try {
+            r = store.merge(target, source);
+        } catch (IOException e) {
+            toast("Zusammenfassen fehlgeschlagen, das Ticket wurde einzeln gespeichert.");
+            save(source, false);
+            return;
+        }
+        refresh();
+        String name = target.title.isEmpty() ? "Ticket" : target.title;
+        if (r.nothingNew) {
+            toast("Dieses Ticket ist schon unter „" + name + "“ gespeichert.");
+        } else if (target.codes.size() > 1) {
+            toast("Zu „" + name + "“ hinzugefügt – jetzt " + target.codes.size() + " Codes.");
+        } else {
+            toast("Zu „" + name + "“ hinzugefügt.");
+        }
     }
 
     private interface DateCallback {
