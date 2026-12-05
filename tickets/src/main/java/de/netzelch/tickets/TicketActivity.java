@@ -14,9 +14,6 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.WindowManager;
-import android.view.animation.AccelerateInterpolator;
-import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -48,8 +45,7 @@ public class TicketActivity extends Activity {
     private View codePane, pagePane;
     private ImageView codeImage;
     private View codeCard;
-    /** Ziel einer laufenden Blätter-Animation, sonst -1. */
-    private int pendingCode = -1;
+    private Slider codeSlider, pageSlider;
     private TextView codeCaption, codeText, pageCaption, pageHint;
     private Button prevCode, nextCode, prevPage, nextPage, toggle, smaller, bigger;
     private Bitmap cropCache;
@@ -102,10 +98,13 @@ public class TicketActivity extends Activity {
         pagePane = buildPagePane();
         body.addView(codePane, new FrameLayout.LayoutParams(-1, -1));
         body.addView(pagePane, new FrameLayout.LayoutParams(-1, -1));
+        codeSlider = new Slider(codeCard, codeCaption, codeText);
+        pageSlider = new Slider(zoom, pageCaption);
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
         toggle = Ui.button(this, "", Ui.CARD, Color.WHITE);
         toggle.setOnClickListener(v -> {
+            finishAnimations();
             if (showingPages) showCode(codeIndex);
             else showPage(ticket.codes.isEmpty() ? 0 : ticket.codes.get(codeIndex).page);
         });
@@ -171,8 +170,8 @@ public class TicketActivity extends Activity {
         nav.setPadding(0, dp(14), 0, 0);
         prevCode = Ui.button(this, "‹  Vorheriger", Ui.CARD, Color.WHITE);
         nextCode = Ui.button(this, "Nächster  ›", Ui.CARD, Color.WHITE);
-        prevCode.setOnClickListener(v -> goToCode(codeIndex - 1));
-        nextCode.setOnClickListener(v -> goToCode(codeIndex + 1));
+        prevCode.setOnClickListener(v -> stepCode(-1));
+        nextCode.setOnClickListener(v -> stepCode(1));
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, dp(50), 1);
         a.rightMargin = dp(6);
         LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, dp(50), 1);
@@ -191,7 +190,7 @@ public class TicketActivity extends Activity {
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
                 if (Math.abs(vx) > Math.abs(vy) * 1.5f && Math.abs(vx) > 600) {
-                    goToCode(codeIndex + (vx < 0 ? 1 : -1));
+                    stepCode(vx < 0 ? 1 : -1);
                 }
                 return true;
             }
@@ -233,86 +232,31 @@ public class TicketActivity extends Activity {
         }
     }
 
-    /**
-     * Blättert mit Animation zum Code {@code index}: der aktuelle gleitet hinaus, der neue
-     * kommt von der anderen Seite herein. Am Anfang/Ende federt die Karte nur kurz.
-     */
-    private void goToCode(int index) {
-        int n = ticket.codes.size();
-        // Läuft noch eine Animation, diese sofort beenden und von dort weiterblättern.
-        if (pendingCode >= 0) {
-            int target = pendingCode;
-            pendingCode = -1;
-            for (View v : slidingViews()) {
-                v.animate().cancel();
-                v.setTranslationX(0);
-                v.setAlpha(1f);
-            }
-            showCode(target);
-        }
-        if (index < 0 || index >= n) {
-            bump(index < 0 ? 1 : -1);
+    private void finishAnimations() {
+        codeSlider.finish();
+        pageSlider.finish();
+    }
+
+    /** Blättert mit Animation um {@code delta} Codes weiter (+1 / -1). */
+    private void stepCode(int delta) {
+        codeSlider.finish();
+        int index = codeIndex + delta;
+        if (index < 0 || index >= ticket.codes.size()) {
+            codeSlider.bump(-delta, dp(28));
             return;
         }
-        if (index == codeIndex) return;
-
-        int dir = index > codeIndex ? 1 : -1;
-        float distance = codePane.getWidth() > 0 ? codePane.getWidth() : dp(360);
-        pendingCode = index;
-        View[] views = slidingViews();
-        for (int i = 0; i < views.length; i++) {
-            View v = views[i];
-            v.animate().cancel();
-            android.view.ViewPropertyAnimator out = v.animate()
-                    .translationX(-dir * distance * 0.5f)
-                    .alpha(0f)
-                    .setDuration(130)
-                    .setInterpolator(new AccelerateInterpolator());
-            if (i == 0) {
-                out.withEndAction(() -> {
-                    if (pendingCode != index) return;
-                    pendingCode = -1;
-                    if (showingPages) {
-                        // Inzwischen auf „Ganzes Ticket“ gewechselt: nur den Code merken.
-                        codeIndex = index;
-                        for (View w : views) {
-                            w.setTranslationX(0);
-                            w.setAlpha(1f);
-                        }
-                        return;
-                    }
-                    showCode(index);
-                    for (View w : views) {
-                        w.setTranslationX(dir * distance * 0.5f);
-                        w.animate()
-                                .translationX(0)
-                                .alpha(1f)
-                                .setDuration(220)
-                                .setInterpolator(new DecelerateInterpolator(1.6f));
-                    }
-                });
-            }
-        }
+        codeSlider.slide(delta, () -> showCode(index));
     }
 
-    /** Kurzes Nachfedern: es gibt in diese Richtung keinen weiteren Code. */
-    private void bump(int dir) {
-        float d = dp(28) * dir;
-        for (View v : slidingViews()) {
-            v.animate().cancel();
-            v.animate()
-                    .translationX(d)
-                    .setDuration(90)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .withEndAction(() -> v.animate()
-                            .translationX(0)
-                            .setDuration(260)
-                            .setInterpolator(new OvershootInterpolator(2.5f)));
+    /** Blättert mit Animation um {@code delta} Seiten weiter; Zoom und Position bleiben erhalten. */
+    private void stepPage(int delta) {
+        pageSlider.finish();
+        int index = pageIndex + delta;
+        if (index < 0 || index >= ticket.pages.size()) {
+            pageSlider.bump(-delta, dp(28));
+            return;
         }
-    }
-
-    private View[] slidingViews() {
-        return new View[]{codeCard, codeCaption, codeText};
+        pageSlider.slide(delta, () -> showPage(index));
     }
 
     private void showCode(int index) {
@@ -399,7 +343,7 @@ public class TicketActivity extends Activity {
         LinearLayout pane = new LinearLayout(this);
         pane.setOrientation(LinearLayout.VERTICAL);
         zoom = new ZoomView(this);
-        zoom.setSwipeListener(dir -> showPage(pageIndex + dir));
+        zoom.setSwipeListener(this::stepPage);
         pane.addView(zoom, new LinearLayout.LayoutParams(-1, 0, 1));
         // Blättern: Pfeil-Knöpfe links und rechts, dazwischen die Seitenzahl.
         LinearLayout nav = new LinearLayout(this);
@@ -407,8 +351,8 @@ public class TicketActivity extends Activity {
         nav.setPadding(0, dp(10), 0, 0);
         prevPage = Ui.button(this, "‹  Zurück", Ui.CARD, Color.WHITE);
         nextPage = Ui.button(this, "Weiter  ›", Ui.CARD, Color.WHITE);
-        prevPage.setOnClickListener(v -> showPage(pageIndex - 1));
-        nextPage.setOnClickListener(v -> showPage(pageIndex + 1));
+        prevPage.setOnClickListener(v -> stepPage(-1));
+        nextPage.setOnClickListener(v -> stepPage(1));
         pageCaption = Ui.text(this, "", 15, true, Color.WHITE);
         pageCaption.setGravity(Gravity.CENTER);
         nav.addView(prevPage, new LinearLayout.LayoutParams(0, dp(50), 1));
@@ -502,6 +446,7 @@ public class TicketActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        finishAnimations();
         if (showingPages && !ticket.codes.isEmpty()) {
             showCode(codeIndex);
         } else {

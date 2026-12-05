@@ -62,7 +62,7 @@ Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeige
 - **Vorzeigen:** Ticket antippen. Der Code erscheint groß bei voller Helligkeit, das Display bleibt an.
   Mehrere Codes: wischen oder „Nächster“, mit Blätter-Animation (am Ende federt die Karte kurz). „Ganzes Ticket anzeigen“ zeigt die Seiten mit Zoom
   (zwei Finger oder doppelt tippen), blättern mit „‹ Zurück“ / „Weiter ›“ oder Wischen.
-  Zoom und Position bleiben beim Blättern erhalten.
+  Zoom und Position bleiben beim Blättern erhalten, auch hier mit Blätter-Animation.
 - Code kleiner/größer: „−“ / „+“ neben der Beschriftung oder mit zwei Fingern. Die Größe wird gemerkt
   (manche Scanner lesen kleinere Codes besser).
 - Der Code wird gestochen scharf neu gezeichnet, wenn sein Inhalt dabei garantiert gleich bleibt
