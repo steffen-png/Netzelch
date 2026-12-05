@@ -87,29 +87,48 @@ final class ZoomView extends View {
         reset();
     }
 
+    /** Sichtbarer Ausschnitt in Pixeln des aktuellen Seitenbilds. */
+    RectF visibleRect() {
+        RectF r = new RectF(0, 0, getWidth(), getHeight());
+        Matrix inverse = new Matrix();
+        matrix.invert(inverse);
+        inverse.mapRect(r);
+        return r;
+    }
+
     /**
-     * Neue Seite mit gleichem Zoom und an derselben Stelle (relativ zur Seitengröße),
-     * damit man beim Blättern z. B. auf jeder Seite denselben Bereich sieht.
+     * Neue Seite mit gleichem Zoom. Ist {@code oldAnchor} gesetzt (Punkt auf der alten Seite,
+     * z. B. die Mitte ihres QR-Codes), landet {@code newAnchor} auf der neuen Seite genau dort
+     * auf dem Bildschirm. Sonst bleibt dieselbe Stelle relativ zur Seite in der Mitte.
      */
-    void setBitmapKeepView(Bitmap b) {
+    void setBitmapKeepView(Bitmap b, float[] oldAnchor, float[] newAnchor) {
         if (bitmap == null || b == null || getWidth() == 0 || !isZoomed()) {
             setBitmap(b);
             return;
         }
-        float zoom = scale / fitScale;
-        // Welche Stelle der alten Seite liegt gerade in der Mitte des Bildschirms?
-        float[] center = {getWidth() / 2f, getHeight() / 2f};
-        Matrix inverse = new Matrix();
-        matrix.invert(inverse);
-        inverse.mapPoints(center);
-        float nx = center[0] / bitmap.getWidth(), ny = center[1] / bitmap.getHeight();
+        // Zoom über die Seitenbreite übernehmen: bei gleich breiten Seiten bleibt alles gleich groß,
+        // auch wenn eine Seite höher ist.
+        float newScale = scale * bitmap.getWidth() / b.getWidth();
+
+        float[] screen, target;
+        if (oldAnchor != null && newAnchor != null) {
+            screen = oldAnchor.clone();
+            matrix.mapPoints(screen);
+            target = newAnchor;
+        } else {
+            screen = new float[]{getWidth() / 2f, getHeight() / 2f};
+            float[] c = screen.clone();
+            Matrix inverse = new Matrix();
+            matrix.invert(inverse);
+            inverse.mapPoints(c);
+            target = new float[]{c[0] / bitmap.getWidth() * b.getWidth(), c[1] / bitmap.getHeight() * b.getHeight()};
+        }
 
         bitmap = b;
         reset();
-        scale = fitScale * zoom;
+        scale = Math.max(fitScale, Math.min(fitScale * MAX_ZOOM, newScale));
         matrix.setScale(scale, scale);
-        matrix.postTranslate(getWidth() / 2f - nx * b.getWidth() * scale,
-                getHeight() / 2f - ny * b.getHeight() * scale);
+        matrix.postTranslate(screen[0] - target[0] * scale, screen[1] - target[1] * scale);
         fixBounds();
         invalidate();
     }

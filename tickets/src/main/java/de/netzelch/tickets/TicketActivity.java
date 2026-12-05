@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.RectF;
 import android.os.Bundle;
 import android.util.DisplayMetrics;
 import android.view.GestureDetector;
@@ -326,9 +327,15 @@ public class TicketActivity extends Activity {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inPreferredConfig = Bitmap.Config.RGB_565;
             Bitmap page = BitmapFactory.decodeFile(new File(dir, ticket.pages.get(index)).getPath(), o);
-            // Zoom und Position mitnehmen, wenn schon eine Seite zu sehen war.
-            if (loadedPage >= 0) zoom.setBitmapKeepView(page);
-            else zoom.setBitmap(page);
+            // Zoom und Position mitnehmen, wenn schon eine Seite zu sehen war. Ist ein Code im Bild,
+            // wird der entsprechende Code der neuen Seite genau an dieselbe Stelle gelegt.
+            if (loadedPage >= 0) {
+                Ticket.Code from = codeInView(loadedPage);
+                Ticket.Code to = from == null ? null : matchingCode(from, index);
+                zoom.setBitmapKeepView(page, from == null ? null : center(from), to == null ? null : center(to));
+            } else {
+                zoom.setBitmap(page);
+            }
             loadedPage = index;
         }
         int n = ticket.pages.size();
@@ -341,6 +348,45 @@ public class TicketActivity extends Activity {
         nextPage.setEnabled(index < n - 1);
         prevPage.setAlpha(index > 0 ? 1f : 0.35f);
         nextPage.setAlpha(index < n - 1 ? 1f : 0.35f);
+    }
+
+    /** Der Code der Seite, der am meisten im sichtbaren Ausschnitt liegt, oder null. */
+    private Ticket.Code codeInView(int page) {
+        RectF view = zoom.visibleRect();
+        Ticket.Code best = null;
+        float bestArea = 0;
+        for (Ticket.Code c : ticket.codes) {
+            if (c.page != page) continue;
+            RectF r = new RectF(c.left, c.top, c.right, c.bottom);
+            if (!r.intersect(view)) continue;
+            float area = r.width() * r.height();
+            if (area > bestArea) {
+                bestArea = area;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    /** Auf der neuen Seite der Code an gleicher Reihenfolge-Stelle (1., 2., …), sonst der erste. */
+    private Ticket.Code matchingCode(Ticket.Code from, int page) {
+        int rank = 0;
+        for (Ticket.Code c : ticket.codes) {
+            if (c == from) break;
+            if (c.page == from.page) rank++;
+        }
+        Ticket.Code first = null;
+        int i = 0;
+        for (Ticket.Code c : ticket.codes) {
+            if (c.page != page) continue;
+            if (first == null) first = c;
+            if (i++ == rank) return c;
+        }
+        return first;
+    }
+
+    private static float[] center(Ticket.Code c) {
+        return new float[]{(c.left + c.right) / 2f, (c.top + c.bottom) / 2f};
     }
 
     @Override
