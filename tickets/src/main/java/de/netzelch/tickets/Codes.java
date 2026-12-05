@@ -279,7 +279,7 @@ final class Codes {
 
     static boolean isLinear(BarcodeFormat f) {
         return f == BarcodeFormat.CODE_128 || f == BarcodeFormat.CODE_39
-                || f == BarcodeFormat.EAN_13 || f == BarcodeFormat.ITF;
+                || f == BarcodeFormat.EAN_13 || f == BarcodeFormat.EAN_8 || f == BarcodeFormat.ITF;
     }
 
     static String label(String format) {

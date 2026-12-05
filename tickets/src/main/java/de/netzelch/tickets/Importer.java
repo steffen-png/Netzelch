@@ -80,7 +80,7 @@ final class Importer {
                         bmp = decodeImage(resolver, uri);
                     } catch (IOException e) {
                         throw new IOException("Diese Datei wird nicht unterstützt. Möglich sind PDF, "
-                                + "Bilder und Wallet-Tickets (.pkpass).");
+                                + "Bilder und Wallet-Tickets (.pkpass, .espass).");
                     }
                     addPage(bmp, ticket, dir, false, reader, text);
                     bmp.recycle();
@@ -152,7 +152,7 @@ final class Importer {
         }
         List<Pass> found = Pass.read(data);
         if (found.isEmpty()) {
-            throw new IOException("Diese Datei wird nicht unterstützt. Möglich sind PDF, Bilder und Wallet-Tickets (.pkpass).");
+            throw new IOException("Diese Datei wird nicht unterstützt. Möglich sind PDF, Bilder und Wallet-Tickets (.pkpass, .espass).");
         }
         for (int i = 0; i < found.size() && ticket.pages.size() < MAX_PAGES; i++) {
             Pass pass = found.get(i);

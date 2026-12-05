@@ -28,7 +28,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Ein Wallet-Pass (.pkpass): ZIP mit pass.json, Bildern und Übersetzungen.
+ * Ein Wallet-Pass: Apple-Format (.pkpass, ZIP mit pass.json, Bildern und Übersetzungen) oder
+ * PassAndroid-Format (.espass, ZIP mit main.json und Bildern).
  * Liest Code, Datum, Name und die Felder aus. Ohne Android-Abhängigkeiten außer org.json.
  */
 final class Pass {
@@ -74,6 +75,8 @@ final class Pass {
     final List<Field> back = new ArrayList<>();
 
     private Map<String, String> strings = new HashMap<>();
+    /** Ordner im Archiv, in dem die Bilder liegen (bei .espass evtl. ein Unterordner). */
+    private String imageDir = "";
 
     private Pass(Map<String, byte[]> files) {
         this.files = files;
@@ -110,17 +113,32 @@ final class Pass {
     static List<Pass> read(byte[] archive) throws IOException {
         Map<String, byte[]> files = unzip(new ByteArrayInputStream(archive));
         List<Pass> passes = new ArrayList<>();
-        if (files.containsKey("pass.json")) {
-            passes.add(parse(files));
+        Pass single = parseAny(files);
+        if (single != null) {
+            passes.add(single);
             return passes;
         }
+        // Bündel: mehrere Pässe als Dateien im Archiv.
         for (Map.Entry<String, byte[]> e : files.entrySet()) {
-            if (e.getKey().toLowerCase(Locale.ROOT).endsWith(".pkpass")) {
-                Map<String, byte[]> inner = unzip(new ByteArrayInputStream(e.getValue()));
-                if (inner.containsKey("pass.json")) passes.add(parse(inner));
+            String name = e.getKey().toLowerCase(Locale.ROOT);
+            if (name.endsWith(".pkpass") || name.endsWith(".espass")) {
+                Pass p = parseAny(unzip(new ByteArrayInputStream(e.getValue())));
+                if (p != null) passes.add(p);
             }
         }
         return passes;
+    }
+
+    /** Ein einzelner Pass in einem der beiden Formate, sonst null. */
+    private static Pass parseAny(Map<String, byte[]> files) throws IOException {
+        if (files.containsKey("pass.json")) return parse(files);
+        // .espass: main.json ganz oben oder in einem Unterordner.
+        String main = null;
+        for (String name : files.keySet()) {
+            if ((name.equals("main.json") || name.endsWith("/main.json"))
+                    && (main == null || name.length() < main.length())) main = name;
+        }
+        return main == null ? null : parseEspass(files, main);
     }
 
     // ---------------------------------------------------------------- pass.json
@@ -227,7 +245,11 @@ final class Pass {
             }
         }
 
-        // Sonst im Text der Felder suchen wie bei PDFs.
+        dateFromFieldText();
+    }
+
+    /** Datum im Text der Felder suchen, wie bei PDFs. */
+    private void dateFromFieldText() {
         StringBuilder sb = new StringBuilder();
         for (List<Field> list : allFields()) {
             for (Field f : list) sb.append(f.label).append(' ').append(f.value).append('\n');
@@ -292,6 +314,83 @@ final class Pass {
         if (t.isEmpty()) t = organization;
         title = t.replaceAll("\\s+", " ").trim();
         if (title.length() > 60) title = title.substring(0, 60).trim();
+    }
+
+    // ---------------------------------------------------------------- .espass (PassAndroid)
+
+    /**
+     * main.json von PassAndroid: description, barCode {format, message, alternativeText},
+     * fields [{label, value, hide}], calendarTimespan / validTimespans {from, to} als
+     * ISO-Datum mit Zeitzone, accentColor als „#rrggbb“, creator.
+     */
+    static Pass parseEspass(Map<String, byte[]> files, String mainPath) throws IOException {
+        Pass p = new Pass(files);
+        p.style = "espass";
+        p.imageDir = mainPath.substring(0, mainPath.length() - "main.json".length());
+        JSONObject json;
+        try {
+            json = new JSONObject(decodeText(files.get(mainPath)));
+        } catch (JSONException e) {
+            throw new IOException("Die espass-Datei ist beschädigt.");
+        }
+        p.organization = json.optString("creator", "");
+        p.background = parseColor(json.optString("accentColor", ""));
+
+        JSONArray fields = json.optJSONArray("fields");
+        List<Field> hidden = new ArrayList<>();
+        for (int i = 0; fields != null && i < fields.length(); i++) {
+            JSONObject f = fields.optJSONObject(i);
+            if (f == null) continue;
+            String label = f.optString("label", ""), value = stripHtml(f.optString("value", ""));
+            if (label.equals("null")) label = "";
+            if (value.equals("null")) value = "";
+            if (label.isEmpty() && value.isEmpty()) continue;
+            (f.optBoolean("hide", false) ? hidden : p.back).add(new Field(label, value));
+        }
+        p.back.addAll(hidden);
+
+        JSONObject code = json.optJSONObject("barCode");
+        if (code != null) {
+            String format = espassFormat(code.optString("format", ""));
+            String message = code.optString("message", "");
+            if (format != null && !message.isEmpty() && !message.equals("null")) {
+                p.codeFormat = format;
+                p.codeText = message;
+                // Wie ZXing in PassAndroid: ISO-8859-1, sonst UTF-8.
+                boolean latin1 = true;
+                for (int i = 0; i < message.length(); i++) if (message.charAt(i) > 0xFF) latin1 = false;
+                byte[] bytes = message.getBytes(latin1 ? StandardCharsets.ISO_8859_1 : StandardCharsets.UTF_8);
+                p.codeContent = new String(bytes, StandardCharsets.ISO_8859_1);
+                String alt = code.optString("alternativeText", "");
+                p.altText = alt.equals("null") ? "" : alt;
+            }
+        }
+
+        JSONObject cal = json.optJSONObject("calendarTimespan");
+        boolean dated = cal != null && p.setDate(cal.optString("from", ""), cal.optString("to", ""));
+        JSONArray valid = json.optJSONArray("validTimespans");
+        for (int i = 0; !dated && valid != null && i < valid.length(); i++) {
+            JSONObject v = valid.optJSONObject(i);
+            if (v != null) dated = p.setDate(v.optString("from", ""), v.optString("to", ""));
+        }
+        if (!dated) p.dateFromFieldText();
+
+        String t = json.optString("description", "");
+        if (t.isEmpty() || t.equals("null")) t = p.organization;
+        p.title = t.replaceAll("\\s+", " ").trim();
+        if (p.title.length() > 60) p.title = p.title.substring(0, 60).trim();
+        return p;
+    }
+
+    /** PassAndroid nutzt die ZXing-Namen; nur Formate, die die App zeichnen kann. */
+    static String espassFormat(String f) {
+        switch (f) {
+            case "QR_CODE": case "AZTEC": case "PDF_417": case "DATA_MATRIX":
+            case "CODE_128": case "CODE_39": case "EAN_13": case "EAN_8": case "ITF":
+                return f;
+            default:
+                return null;
+        }
     }
 
     // ---------------------------------------------------------------- Felder
@@ -440,7 +539,7 @@ final class Pass {
 
     /** Bild aus dem Pass, höchste Auflösung zuerst, auch aus Sprachordnern. */
     byte[] image(String name) {
-        String[] dirs = {"", "de.lproj/", "en.lproj/"};
+        String[] dirs = {imageDir, "", "de.lproj/", "en.lproj/"};
         for (String suffix : new String[]{"@3x", "@2x", ""}) {
             for (String d : dirs) {
                 byte[] b = files.get(d + name + suffix + ".png");

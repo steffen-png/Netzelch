@@ -42,7 +42,7 @@
                 <data android:mimeType="application/vnd.apple.pkpass" />
                 <data android:mimeType="application/vnd.apple.pkpasses" />
             </intent-filter>
-            <!-- Wallet-Tickets aus Dateimanagern ohne passenden Dateityp: am Namen erkennen -->
+            <!-- Wallet-Tickets (.pkpass, .espass) aus Dateimanagern ohne passenden Dateityp: am Namen erkennen -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -53,6 +53,8 @@
                 <data android:pathPattern=".*\\.pkpass" />
                 <data android:pathPattern=".*\\..*\\.pkpass" />
                 <data android:pathPattern=".*\\.pkpasses" />
+                <data android:pathPattern=".*\\.espass" />
+                <data android:pathPattern=".*\\..*\\.espass" />
             </intent-filter>
         </activity>
 

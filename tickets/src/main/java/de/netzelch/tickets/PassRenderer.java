@@ -139,7 +139,8 @@ final class PassRenderer {
         Ticket.Code c = new Ticket.Code();
         c.format = pass.codeFormat;
         c.content = pass.codeContent;
-        boolean linear = "CODE_128".equals(pass.codeFormat) || "PDF_417".equals(pass.codeFormat);
+        boolean linear = "PDF_417".equals(pass.codeFormat)
+                || Codes.isLinear(com.google.zxing.BarcodeFormat.valueOf(pass.codeFormat));
         Bitmap code = CodeImages.render(c, linear ? 880 : 600, linear ? 300 : 600);
         if (code == null) return null;
 

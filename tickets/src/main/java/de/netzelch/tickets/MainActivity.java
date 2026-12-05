@@ -130,7 +130,7 @@ public class MainActivity extends Activity {
             list.addView(empty);
             TextView how = Ui.text(this,
                     "Tippe unten auf „Ticket hinzufügen“ und wähle ein PDF, ein Wallet-Ticket "
-                            + "(.pkpass), einen Screenshot oder ein Foto des Tickets.\n\n"
+                            + "(.pkpass, .espass), einen Screenshot oder ein Foto des Tickets.\n\n"
                             + "Oder in Mail, Browser oder Galerie auf „Teilen“ tippen und „Tickets“ wählen.\n\n"
                             + "Die App findet den QR-Code automatisch. Alles bleibt auf dem Handy und "
                             + "funktioniert ohne Internet.\n\n"
