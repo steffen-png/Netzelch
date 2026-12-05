@@ -15,6 +15,7 @@ import android.widget.Button;
 import android.widget.TextView;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
@@ -122,7 +123,13 @@ final class Ui {
 
     /** Kurzer Hinweis, wann es soweit ist. */
     static String relative(Ticket t) {
-        LocalDate today = LocalDate.now();
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate today = now.toLocalDate();
+        if (t.isOver(now)) {
+            long days = ChronoUnit.DAYS.between(today, t.expiresAt().toLocalDate());
+            return "Vorbei · " + (days <= 0 ? "wird heute gelöscht"
+                    : days == 1 ? "wird morgen gelöscht" : "wird in " + days + " Tagen gelöscht");
+        }
         if (today.isAfter(t.lastDay())) return "Noch bis " + Ticket.EXPIRY_HOUR + " Uhr";
         if (!today.isBefore(t.date)) {
             return today.isEqual(t.date) ? "Heute" : "Läuft gerade";
@@ -134,6 +141,6 @@ final class Ui {
 
     /** Heute (oder gerade laufend) – wird grün hervorgehoben. */
     static boolean isCurrent(Ticket t) {
-        return !LocalDate.now().isBefore(t.date);
+        return !LocalDate.now().isBefore(t.date) && !t.isOver(LocalDateTime.now());
     }
 }

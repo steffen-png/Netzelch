@@ -42,7 +42,8 @@ import java.util.UUID;
 
 /**
  * Liste der gespeicherten Tickets. Neue Tickets kommen über „Ticket hinzufügen“
- * oder über „Teilen → Tickets“ aus anderen Apps. Abgelaufene verschwinden von selbst.
+ * oder über „Teilen → Tickets“ aus anderen Apps. Eine Woche nach der Veranstaltung
+ * verschwinden sie von selbst.
  */
 public class MainActivity extends Activity {
 
@@ -133,14 +134,30 @@ public class MainActivity extends Activity {
                             + "Oder in Mail, Browser oder Galerie auf „Teilen“ tippen und „Tickets“ wählen.\n\n"
                             + "Die App findet den QR-Code automatisch. Alles bleibt auf dem Handy und "
                             + "funktioniert ohne Internet.\n\n"
-                            + "Am Morgen nach der Veranstaltung verschwindet das Ticket von selbst.",
+                            + "Eine Woche nach der Veranstaltung verschwindet das Ticket von selbst.",
                     16, false, Ui.SOFT);
             how.setPadding(dp(4), 0, dp(4), 0);
             how.setLineSpacing(0, 1.15f);
             list.addView(how);
             return;
         }
-        for (Ticket t : tickets) list.addView(card(t));
+        // Anstehende oben (nach Datum), Vergangenes darunter (das Jüngste zuerst), abgeblendet.
+        LocalDateTime now = LocalDateTime.now();
+        List<Ticket> over = new ArrayList<>();
+        for (Ticket t : tickets) {
+            if (t.isOver(now)) over.add(0, t);
+            else list.addView(card(t));
+        }
+        if (over.isEmpty()) return;
+        TextView heading = Ui.text(this, "VORBEI", 13, true, Ui.MUTED);
+        heading.setLetterSpacing(0.08f);
+        heading.setPadding(dp(4), dp(list.getChildCount() > 0 ? 14 : 4), 0, dp(8));
+        list.addView(heading);
+        for (Ticket t : over) {
+            View c = card(t);
+            c.setAlpha(0.6f);
+            list.addView(c);
+        }
     }
 
     private View card(Ticket t) {
@@ -415,9 +432,9 @@ public class MainActivity extends Activity {
             endBtn.setText(end[0] == null ? "Datum wählen" : EDIT_DATE.format(end[0]));
             LocalDate last = multi.isChecked() && end[0] != null ? end[0] : date[0];
             note.setText(last == null
-                    ? "Das Ticket verschwindet am Morgen nach der Veranstaltung automatisch."
-                    : "Das Ticket verschwindet automatisch am "
-                    + EDIT_DATE.format(last.plusDays(1)) + " um " + Ticket.EXPIRY_HOUR + " Uhr.");
+                    ? "Das Ticket wird eine Woche nach der Veranstaltung automatisch gelöscht."
+                    : "Das Ticket wird automatisch am "
+                    + EDIT_DATE.format(last.plusDays(Ticket.KEEP_DAYS)) + " gelöscht.");
         };
         update.run();
 
@@ -508,8 +525,8 @@ public class MainActivity extends Activity {
         DatePickerDialog dp = new DatePickerDialog(this,
                 (view, y, m, day) -> cb.onDate(LocalDate.of(y, m + 1, day)),
                 d.getYear(), d.getMonthValue() - 1, d.getDayOfMonth());
-        // Gestern erlauben: nach Mitternacht gilt das Ticket noch bis zum Morgen.
-        dp.getDatePicker().setMinDate(System.currentTimeMillis() - 2L * 24 * 3600 * 1000);
+        // Vergangene Tage erlauben, solange das Ticket noch aufbewahrt würde.
+        dp.getDatePicker().setMinDate(System.currentTimeMillis() - (Ticket.KEEP_DAYS + 1L) * 24 * 3600 * 1000);
         dp.show();
     }
 
@@ -542,8 +559,8 @@ public class MainActivity extends Activity {
                 .setTitle("Tickets " + versionName())
                 .setMessage(status + "\n\n"
                         + "Tickets werden nur auf diesem Handy gespeichert und funktionieren ohne Internet.\n\n"
-                        + "Abgelaufene Tickets werden am Morgen nach der Veranstaltung um "
-                        + Ticket.EXPIRY_HOUR + " Uhr automatisch gelöscht.\n\n"
+                        + "Nach der Veranstaltung rutscht ein Ticket nach unten unter „Vorbei“ und wird "
+                        + Ticket.KEEP_DAYS + " Tage später automatisch gelöscht.\n\n"
                         + "Ticket lange drücken: bearbeiten oder löschen.")
                 .setNegativeButton("Schließen", null)
                 .setNeutralButton("Nach Updates suchen", (d, w) -> checkForUpdate(true));

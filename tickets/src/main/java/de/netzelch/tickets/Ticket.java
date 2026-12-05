@@ -12,8 +12,10 @@ import java.util.List;
 /** Ein gespeichertes Ticket: Name, Datum, Seitenbilder und die darin erkannten Codes. */
 final class Ticket {
 
-    /** Am Morgen nach dem letzten Veranstaltungstag um diese Uhrzeit verschwindet das Ticket. */
+    /** Um diese Uhrzeit endet ein Veranstaltungstag (Nacht gehört noch dazu) und wird gelöscht. */
     static final int EXPIRY_HOUR = 6;
+    /** So viele Tage nach dem letzten Veranstaltungstag wird das Ticket gelöscht. */
+    static final int KEEP_DAYS = 7;
 
     String id;
     String title = "";
@@ -37,7 +39,12 @@ final class Ticket {
     }
 
     LocalDateTime expiresAt() {
-        return lastDay().plusDays(1).atTime(EXPIRY_HOUR, 0);
+        return lastDay().plusDays(KEEP_DAYS).atTime(EXPIRY_HOUR, 0);
+    }
+
+    /** Veranstaltung ist vorbei (am Morgen nach dem letzten Tag), Ticket wird aber noch aufbewahrt. */
+    boolean isOver(LocalDateTime now) {
+        return !now.isBefore(lastDay().plusDays(1).atTime(EXPIRY_HOUR, 0));
     }
 
     boolean isExpired(LocalDateTime now) {

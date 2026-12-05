@@ -67,7 +67,8 @@ Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeige
   (manche Scanner lesen kleinere Codes besser).
 - Der Code wird gestochen scharf neu gezeichnet, wenn sein Inhalt dabei garantiert gleich bleibt
   (Probelesen). Sonst – z. B. bei Binärdaten wie DB-Tickets – zeigt die App den Ausschnitt aus dem Original.
-- **Ablauf:** Am Morgen nach dem (letzten) Veranstaltungstag um 6 Uhr wird das Ticket samt Bildern gelöscht.
+- **Ablauf:** Nach der Veranstaltung rutscht das Ticket abgeblendet nach unten unter „Vorbei“ und wird
+  7 Tage nach dem (letzten) Veranstaltungstag morgens um 6 Uhr samt Bildern gelöscht.
 - Ticket lange drücken: bearbeiten oder löschen. „⚙“: Version und Update.
 - Alles liegt nur im privaten App-Speicher, Internet braucht nur die Update-Prüfung.
 
