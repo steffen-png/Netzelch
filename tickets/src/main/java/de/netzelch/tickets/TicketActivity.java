@@ -20,6 +20,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.google.zxing.BarcodeFormat;
+
 import java.io.File;
 
 /**
@@ -150,6 +152,10 @@ public class TicketActivity extends Activity {
 
         codeText = Ui.text(this, "", 13, false, Ui.MUTED);
         codeText.setGravity(Gravity.CENTER);
+        // Immer zwei Zeilen hoch, auch ohne Text: so verschiebt sich beim Blättern nichts.
+        codeText.setMinLines(2);
+        codeText.setMaxLines(2);
+        codeText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         codeText.setTextIsSelectable(true);
         codeText.setPadding(dp(8), dp(4), dp(8), 0);
         pane.addView(codeText, new LinearLayout.LayoutParams(-1, -2));
@@ -237,7 +243,6 @@ public class TicketActivity extends Activity {
                 : Codes.label(code.format));
         boolean showText = code.text != null && code.text.length() <= 60 && Codes.printableAscii(code.text);
         codeText.setText(showText ? code.text : "");
-        codeText.setVisibility(showText ? View.VISIBLE : View.GONE);
 
         prevCode.setVisibility(n > 1 ? View.VISIBLE : View.GONE);
         nextCode.setVisibility(n > 1 ? View.VISIBLE : View.GONE);
@@ -251,8 +256,24 @@ public class TicketActivity extends Activity {
     private void renderCode() {
         Ticket.Code code = ticket.codes.get(codeIndex);
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int maxW = Math.max(dp(60), Math.round((dm.widthPixels - dp(32) - dp(44)) * codeSize));
-        int maxH = Math.max(dp(60), Math.round(dm.heightPixels * 0.5f * codeSize));
+        int fullW = Math.max(dp(60), Math.round((dm.widthPixels - dp(32) - dp(44)) * codeSize));
+        int fullH = Math.max(dp(60), Math.round(dm.heightPixels * 0.5f * codeSize));
+        // Feste Kartengröße für alle Codes des Tickets: beim Blättern bleibt alles an seinem Platz,
+        // nur der Code darin wechselt. Quadratisch, sobald ein flächiger Code dabei ist.
+        boolean any2d = false, anyLinear = false;
+        for (Ticket.Code c : ticket.codes) {
+            if (Codes.isLinear(BarcodeFormat.valueOf(c.format))) anyLinear = true;
+            else any2d = true;
+        }
+        int square = Math.min(fullW, fullH);
+        int boxW = anyLinear ? fullW : square;
+        int boxH = any2d ? square : Math.min(fullH, fullW * 2 / 5);
+        boolean linear = Codes.isLinear(BarcodeFormat.valueOf(code.format));
+        int maxW = linear ? boxW : square;
+        int maxH = boxH;
+        View card = (View) codeImage.getParent();
+        int pad = card.getPaddingLeft();
+        card.setLayoutParams(new LinearLayout.LayoutParams(boxW + 2 * pad, boxH + 2 * pad));
 
         Bitmap bmp = code.content != null ? CodeImages.render(code, maxW, maxH) : null;
         if (bmp == null) {
