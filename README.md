@@ -52,7 +52,7 @@ Die App ist eine Merkhilfe und ersetzt keine Leitlinie oder Ausbildung.
 
 Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeigen.
 
-- **Hinzufügen:** „+ Ticket hinzufügen“ und PDF, Screenshot oder Foto wählen (auch mehrere Dateien
+- **Hinzufügen:** „+ Ticket hinzufügen“ und PDF, Wallet-Ticket (.pkpass/.pkpasses), Screenshot oder Foto wählen (auch mehrere Dateien
   auf einmal, z. B. Tickets für mehrere Personen). Oder in Mail, Browser oder Galerie
   „Teilen → Tickets“ bzw. „Öffnen mit → Tickets“.
 - Die App sucht automatisch QR-, Aztec-, PDF417-, Data-Matrix- und Strichcodes auf allen Seiten.
@@ -65,6 +65,10 @@ Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeige
   Zoom und Position bleiben beim Blättern erhalten, auch hier mit Blätter-Animation.
 - Code kleiner/größer: „−“ / „+“ neben der Beschriftung oder mit zwei Fingern. Die Größe wird gemerkt
   (manche Scanner lesen kleinere Codes besser).
+- **Wallet-Tickets (.pkpass):** Code, Name, Datum, Uhrzeit und Festival-Zeitraum kommen exakt aus dem Pass.
+  Für „Ganzes Ticket“ zeichnet die App eine Ticketseite im Wallet-Stil (Farben, Logo, Felder, Rückseite).
+  Bündel (.pkpasses) werden zu einem Ticket mit mehreren Codes. Die Dateiart erkennt die App am Inhalt,
+  auch wenn eine Mail-App sie als „unbekannte Datei“ weitergibt.
 - Der Code wird gestochen scharf neu gezeichnet, wenn sein Inhalt dabei garantiert gleich bleibt
   (Probelesen). Sonst – z. B. bei Binärdaten wie DB-Tickets – zeigt die App den Ausschnitt aus dem Original.
 - **Ablauf:** Nach der Veranstaltung rutscht das Ticket abgeblendet nach unten unter „Vorbei“ und wird

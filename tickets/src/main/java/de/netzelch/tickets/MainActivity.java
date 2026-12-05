@@ -129,8 +129,8 @@ public class MainActivity extends Activity {
             empty.setPadding(dp(4), dp(24), dp(4), dp(8));
             list.addView(empty);
             TextView how = Ui.text(this,
-                    "Tippe unten auf „Ticket hinzufügen“ und wähle ein PDF, einen Screenshot "
-                            + "oder ein Foto des Tickets.\n\n"
+                    "Tippe unten auf „Ticket hinzufügen“ und wähle ein PDF, ein Wallet-Ticket "
+                            + "(.pkpass), einen Screenshot oder ein Foto des Tickets.\n\n"
                             + "Oder in Mail, Browser oder Galerie auf „Teilen“ tippen und „Tickets“ wählen.\n\n"
                             + "Die App findet den QR-Code automatisch. Alles bleibt auf dem Handy und "
                             + "funktioniert ohne Internet.\n\n"
@@ -247,7 +247,9 @@ public class MainActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*")
-                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "image/*"})
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "image/*",
+                        "application/vnd.apple.pkpass", "application/vnd.apple.pkpasses",
+                        "application/octet-stream", "application/zip"})
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
             startActivityForResult(i, PICK);

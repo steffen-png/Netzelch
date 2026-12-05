@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -52,35 +53,61 @@ final class Importer {
         ContentResolver resolver = context.getContentResolver();
         LocalDate fileDate = null;
         StringBuilder text = new StringBuilder();
+        List<Pass> passes = new ArrayList<>();
 
         try (TextReader reader = new TextReader()) {
             for (int i = 0; i < uris.size(); i++) {
                 Uri uri = uris.get(i);
                 String name = displayName(resolver, uri);
-                String type = resolver.getType(uri);
-                boolean pdf = "application/pdf".equals(type)
-                        || (name != null && name.toLowerCase(Locale.ROOT).endsWith(".pdf"));
                 String prefix = uris.size() > 1 ? "Datei " + (i + 1) + " von " + uris.size() + ": " : "";
 
                 if (ticket.title.isEmpty() && name != null) ticket.title = titleFromName(name);
                 if (fileDate == null && name != null) fileDate = dateFromName(name);
 
-                if (pdf) {
-                    importPdf(context, uri, ticket, dir, progress, prefix, reader, text);
+                // Die Art der Datei am Inhalt erkennen: Mail-Apps melden oft nur „unbekannte Datei“.
+                progress.update(prefix + "Datei wird geladen …");
+                File tmp = new File(context.getCacheDir(), "import.bin");
+                copy(resolver, uri, tmp);
+                String kind = sniff(tmp);
+                if ("pdf".equals(kind)) {
+                    importPdf(tmp, ticket, dir, progress, prefix, reader, text);
+                } else if ("zip".equals(kind)) {
+                    importPasses(tmp, ticket, dir, progress, prefix, passes);
                 } else {
                     progress.update(prefix + "Bild wird gelesen …");
-                    Bitmap bmp = decodeImage(resolver, uri);
+                    Bitmap bmp;
+                    try {
+                        bmp = decodeImage(resolver, uri);
+                    } catch (IOException e) {
+                        throw new IOException("Diese Datei wird nicht unterstützt. Möglich sind PDF, "
+                                + "Bilder und Wallet-Tickets (.pkpass).");
+                    }
                     addPage(bmp, ticket, dir, false, reader, text);
                     bmp.recycle();
                 }
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
                 if (ticket.pages.size() >= MAX_PAGES) break;
             }
         }
         if (ticket.pages.isEmpty()) throw new IOException("Die Datei enthält keine Seiten.");
 
-        // Datum aus dem Ticket-Text, sonst aus dem Dateinamen.
+        // Wallet-Pässe bringen Name und Datum genau mit. Sonst aus dem Ticket-Text, sonst Dateiname.
+        Pass withDate = null;
+        for (Pass p : passes) {
+            if (p.date != null) {
+                withDate = p;
+                break;
+            }
+        }
+        if (!passes.isEmpty() && !passes.get(0).title.isEmpty()) ticket.title = passes.get(0).title;
         DateFinder.Result found = DateFinder.find(text.toString(), LocalDate.now());
-        if (found != null) {
+        if (withDate != null) {
+            ticket.date = withDate.date;
+            ticket.endDate = withDate.endDate;
+            ticket.time = withDate.time;
+            ticket.dateDetected = true;
+        } else if (found != null) {
             ticket.date = found.date;
             ticket.endDate = found.end;
             ticket.time = found.time;
@@ -91,17 +118,68 @@ final class Importer {
         writeThumbnail(ticket, dir);
     }
 
-    private static void importPdf(Context context, Uri uri, Ticket ticket, File dir, Progress progress,
-                                  String prefix, TextReader reader, StringBuilder text) throws IOException {
-        // PdfRenderer braucht eine Datei, in der er springen kann: erst kopieren.
-        File tmp = new File(context.getCacheDir(), "import.pdf");
-        try (InputStream in = context.getContentResolver().openInputStream(uri);
-             OutputStream out = new FileOutputStream(tmp)) {
+    /** Kopiert die Datei in den Cache: PdfRenderer und ZIP brauchen eine echte Datei. */
+    private static void copy(ContentResolver resolver, Uri uri, File target) throws IOException {
+        try (InputStream in = resolver.openInputStream(uri);
+             OutputStream out = new FileOutputStream(target)) {
             if (in == null) throw new IOException("Datei kann nicht geöffnet werden.");
             byte[] buf = new byte[64 * 1024];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         }
+    }
+
+    /** „pdf“, „zip“ (Wallet-Pass) oder „image“ – nach den ersten Bytes der Datei. */
+    static String sniff(File f) throws IOException {
+        byte[] head = new byte[1024];
+        int n;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            n = Math.max(0, in.read(head));
+        }
+        if (n >= 4 && head[0] == 'P' && head[1] == 'K' && head[2] == 3 && head[3] == 4) return "zip";
+        String start = new String(head, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+        if (start.contains("%PDF")) return "pdf";
+        return "image";
+    }
+
+    /** Wallet-Pässe (.pkpass, .pkpasses): je Pass eine gezeichnete Ticketseite mit exaktem Code. */
+    private static void importPasses(File file, Ticket ticket, File dir, Progress progress, String prefix,
+                                     List<Pass> passes) throws IOException {
+        if (file.length() > 40L * 1024 * 1024) throw new IOException("Die Datei ist zu groß.");
+        byte[] data = new byte[(int) file.length()];
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(file))) {
+            in.readFully(data);
+        }
+        List<Pass> found = Pass.read(data);
+        if (found.isEmpty()) {
+            throw new IOException("Diese Datei wird nicht unterstützt. Möglich sind PDF, Bilder und Wallet-Tickets (.pkpass).");
+        }
+        for (int i = 0; i < found.size() && ticket.pages.size() < MAX_PAGES; i++) {
+            Pass pass = found.get(i);
+            progress.update(prefix + (found.size() > 1
+                    ? "Wallet-Ticket " + (i + 1) + " von " + found.size() + " …" : "Wallet-Ticket wird gelesen …"));
+            PassRenderer.Result r = PassRenderer.render(pass);
+            int index = savePage(r.page, ticket, dir, true);
+            r.page.recycle();
+            if (r.codeBox != null) {
+                Ticket.Code c = new Ticket.Code();
+                c.page = index;
+                c.format = pass.codeFormat;
+                c.text = pass.codeText;
+                // Die Original-Bytes aus dem Pass: wird immer exakt neu gezeichnet.
+                c.content = pass.codeContent;
+                c.left = r.codeBox.left;
+                c.top = r.codeBox.top;
+                c.right = r.codeBox.right;
+                c.bottom = r.codeBox.bottom;
+                ticket.codes.add(c);
+            }
+            passes.add(pass);
+        }
+    }
+
+    private static void importPdf(File tmp, Ticket ticket, File dir, Progress progress,
+                                  String prefix, TextReader reader, StringBuilder text) throws IOException {
         try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY);
              PdfRenderer renderer = new PdfRenderer(fd)) {
             int count = Math.min(renderer.getPageCount(), MAX_PAGES - ticket.pages.size());
@@ -124,23 +202,13 @@ final class Importer {
             }
         } catch (SecurityException e) {
             throw new IOException("Das PDF ist mit einem Passwort geschützt.");
-        } finally {
-            //noinspection ResultOfMethodCallIgnored
-            tmp.delete();
         }
     }
 
     /** Speichert die Seite und hängt die gefundenen Codes an. */
     private static void addPage(Bitmap bmp, Ticket ticket, File dir, boolean png,
                                 TextReader reader, StringBuilder text) throws IOException {
-        int index = ticket.pages.size();
-        String file = "page" + index + (png ? ".png" : ".jpg");
-        try (OutputStream out = new FileOutputStream(new File(dir, file))) {
-            if (!bmp.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 95, out)) {
-                throw new IOException("Seite konnte nicht gespeichert werden.");
-            }
-        }
-        ticket.pages.add(file);
+        int index = savePage(bmp, ticket, dir, png);
 
         // Text der ersten Seiten lesen: dort steht das Datum.
         if (index < TEXT_PAGES) text.append(reader.read(bmp)).append('\n');
@@ -161,6 +229,19 @@ final class Importer {
             c.bottom = f.bottom;
             ticket.codes.add(c);
         }
+    }
+
+    /** Speichert die Seite als Bild und gibt ihre Nummer zurück. */
+    private static int savePage(Bitmap bmp, Ticket ticket, File dir, boolean png) throws IOException {
+        int index = ticket.pages.size();
+        String file = "page" + index + (png ? ".png" : ".jpg");
+        try (OutputStream out = new FileOutputStream(new File(dir, file))) {
+            if (!bmp.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 95, out)) {
+                throw new IOException("Seite konnte nicht gespeichert werden.");
+            }
+        }
+        ticket.pages.add(file);
+        return index;
     }
 
     private static Bitmap decodeImage(ContentResolver resolver, Uri uri) throws IOException {
