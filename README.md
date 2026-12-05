@@ -60,7 +60,7 @@ Speichert Veranstaltungstickets auf dem Handy und zeigt sie offline zum Vorzeige
   Seiten und sucht das Veranstaltungsdatum samt Beginn-Uhrzeit, auch Festival-Zeiträume.
   Kauf-, Bestell- und vergangene Daten werden ignoriert. Danach nur Name prüfen und speichern.
 - **Vorzeigen:** Ticket antippen. Der Code erscheint groß bei voller Helligkeit, das Display bleibt an.
-  Mehrere Codes: wischen oder „Nächster“. „Ganzes Ticket anzeigen“ zeigt die Seiten mit Zoom
+  Mehrere Codes: wischen oder „Nächster“, mit Blätter-Animation (am Ende federt die Karte kurz). „Ganzes Ticket anzeigen“ zeigt die Seiten mit Zoom
   (zwei Finger oder doppelt tippen), blättern mit „‹ Zurück“ / „Weiter ›“ oder Wischen.
   Zoom und Position bleiben beim Blättern erhalten.
 - Code kleiner/größer: „−“ / „+“ neben der Beschriftung oder mit zwei Fingern. Die Größe wird gemerkt
