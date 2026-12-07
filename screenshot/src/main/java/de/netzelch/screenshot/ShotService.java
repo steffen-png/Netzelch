@@ -206,7 +206,21 @@ public class ShotService extends AccessibilityService
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        int type = event.getEventType();
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return;
+        // Am zuverlässigsten: das aktive App-Fenster selbst fragen.
+        String active = appPackage();
+        if (active != null) {
+            if (active.equals(getPackageName()) || isApp(active)) {
+                if (!active.equals(foreground)) {
+                    foreground = active;
+                    updateVisibility();
+                }
+                return;
+            }
+        }
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkg = event.getPackageName();
         if (pkg == null) return;
         String p = pkg.toString();
@@ -302,6 +316,17 @@ public class ShotService extends AccessibilityService
 
     private void updateVisibility() {
         if (button == null) return;
+        // Sicherheitsnetz: Hängt eine Aufnahme oder Serie seit über einer Minute ohne Fortschritt,
+        // Zustand zurücksetzen, damit der Knopf wiederkommt.
+        if ((longRunning || seqRunning)
+                && android.os.SystemClock.uptimeMillis() - lastProgress > 60_000) {
+            log("Zustand nach über 60 s ohne Fortschritt zurückgesetzt");
+            writeLog();
+            longRunning = false;
+            seqRunning = false;
+            busy = false;
+            restoreFont();
+        }
         String target = prefs.getString(KEY_TARGET, "");
         boolean show = !longRunning && !seqRunning && prefs.getBoolean(KEY_ENABLED, true)
                 && (target.isEmpty() || target.equals(foreground));
@@ -393,6 +418,13 @@ public class ShotService extends AccessibilityService
         busy = true;
         // Knopf ausblenden, damit er nicht mit auf dem Bild ist.
         root.setVisibility(View.INVISIBLE);
+        // Falls Android den Screenshot nie beantwortet: Knopf nach 5 s wieder zeigen.
+        handler.postDelayed(() -> {
+            if (root.getVisibility() != View.VISIBLE && !longRunning) {
+                root.setVisibility(View.VISIBLE);
+                busy = false;
+            }
+        }, 5000);
         String app = foreground;
         String date = findDate();
         handler.postDelayed(() -> takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(),
@@ -1321,15 +1353,20 @@ public class ShotService extends AccessibilityService
 
     /** Hauptfenster der App im Vordergrund. */
     private AccessibilityNodeInfo appRoot() {
+        // Das aktive bzw. fokussierte App-Fenster. Nicht einfach das erste: Android listet auch
+        // verdeckte Fenster anderer Apps, dann hielt der Knopf die falsche App für „vorn“.
+        AccessibilityNodeInfo first = null;
         try {
             for (AccessibilityWindowInfo w : getWindows()) {
-                if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION && w.getRoot() != null) {
-                    return w.getRoot();
-                }
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root == null) continue;
+                if (w.isActive() || w.isFocused()) return root;
+                if (first == null) first = root;
             }
         } catch (RuntimeException ignored) {
         }
-        return null;
+        return first;
     }
 
     /** „Daily Workout, Part 1: Strength 💪“ → „Daily Workout, Part 1 - Strength“. */
