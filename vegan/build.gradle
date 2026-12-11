@@ -1,0 +1,59 @@
+plugins {
+    id "com.android.application"
+}
+
+def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+
+android {
+    namespace "de.netzelch.vegan"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "de.netzelch.vegan"
+        minSdk 26
+        targetSdk 35
+        versionCode buildNumber
+        versionName "1.${buildNumber}"
+    }
+
+    signingConfigs {
+        shared {
+            storeFile file("../app/netzelch.keystore")
+            storePassword "netzelch"
+            keyAlias "netzelch"
+            keyPassword "netzelch"
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        // Das Claude-SDK nutzt neuere Java-Bibliotheksfunktionen; Desugaring liefert sie nach.
+        coreLibraryDesugaringEnabled true
+    }
+
+    packaging {
+        resources {
+            // Doppelte Metadaten der SDK-Abhängigkeiten (Jackson, Kotlin, OkHttp)
+            excludes += [
+                "META-INF/versions/9/module-info.class",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/INDEX.LIST"
+            ]
+        }
+    }
+}
+
+dependencies {
+    // Offizielles Anthropic-SDK für die Claude API
+    implementation "com.anthropic:anthropic-java:3.21.0"
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.5"
+}

@@ -47,3 +47,38 @@ Zeitgeber für eine Reanimation mit großen Kacheln:
 Download: https://github.com/steffen-png/Netzelch/releases/download/reanimation/Reanimation.apk
 
 Die App ist eine Merkhilfe und ersetzt keine Leitlinie oder Ausbildung.
+
+# Vegan-Scanner – dritte App (Modul `vegan`)
+
+Zutatenliste eines Produkts fotografieren, die App fragt Claude (KI von Anthropic) und zeigt an, ob das Produkt vegan ist.
+
+- Großer Knopf „Zutatenliste fotografieren“ öffnet die Kamera, „Bild aus Galerie“ nimmt ein vorhandenes Foto.
+- Ergebnis als große Karte: grün „Vegan“, rot „Nicht vegan“, gelb „Unklar“.
+- Darunter: kritische Zutaten (tierisch) und unsichere Zutaten (z. B. E471, Aromen) jeweils mit Grund, der Spurenhinweis („Kann Spuren von Milch enthalten“ macht ein Produkt **nicht** unvegan), eine kurze Erklärung, der erkannte Text zum Aufklappen und das Foto.
+- Auch fremdsprachige Zutatenlisten werden ausgewertet.
+- „⚙“ oben rechts: Einstellungen mit API-Schlüssel, Version und Update-Knopf. Ein oranger Punkt zeigt ein Update an.
+
+## Installation
+
+1. Auf dem Handy öffnen: https://github.com/steffen-png/Netzelch/releases/download/vegan/VeganScanner.apk
+2. Die Datei antippen und „Installieren“ wählen (beim ersten Mal „Apps aus dieser Quelle erlauben“ einschalten).
+
+## API-Schlüssel einrichten
+
+Die App braucht einen eigenen Anthropic-API-Schlüssel:
+
+1. Auf https://console.anthropic.com anmelden bzw. ein Konto anlegen und unter „Billing“ etwas Guthaben aufladen.
+2. Unter „API Keys“ → „Create Key“ einen Schlüssel erzeugen (beginnt mit `sk-ant-`) und kopieren.
+3. In der App auf „⚙“ tippen, den Schlüssel einfügen und „Speichern“ tippen.
+
+Ohne Schlüssel führt der Scan-Knopf direkt zu den Einstellungen.
+
+## Kosten und Datenschutz
+
+- Jeder Scan ist ein bezahlter API-Aufruf über dein Anthropic-Konto (Modell Claude Opus 5.5). Die Kosten siehst du in der Console unter „Usage“/„Billing“.
+- Der Schlüssel liegt nur auf dem Handy (privater App-Speicher), nicht im Code und nicht auf GitHub. Wer die App mit deinem Schlüssel benutzt, scannt auf deine Kosten. Die App ist deshalb nur für den privaten Gebrauch gedacht. Gib das Handy mit eingetragenem Schlüssel nicht weiter und teile den Schlüssel nicht.
+- Das Foto wird zur Auswertung an Anthropic geschickt.
+
+Download: https://github.com/steffen-png/Netzelch/releases/download/vegan/VeganScanner.apk
+
+Das Ergebnis ist eine KI-Einschätzung. Im Zweifel die Verpackung selbst prüfen.

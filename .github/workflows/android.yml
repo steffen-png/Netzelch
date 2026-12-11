@@ -29,6 +29,7 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk HalloWelt.apk
           cp reanimation/build/outputs/apk/debug/reanimation-debug.apk Reanimation.apk
+          cp vegan/build/outputs/apk/debug/vegan-debug.apk VeganScanner.apk
           echo "$GITHUB_RUN_NUMBER" > version.txt
 
       - uses: actions/upload-artifact@v4
@@ -37,6 +38,7 @@ jobs:
           path: |
             HalloWelt.apk
             Reanimation.apk
+            VeganScanner.apk
 
       - name: Als Download-Release veröffentlichen
         env:
@@ -54,3 +56,9 @@ jobs:
             --prerelease \
             --title "Reanimation 1.$GITHUB_RUN_NUMBER" \
             --notes "Auf dem Handy Reanimation.apk antippen und installieren."
+          gh release delete vegan --cleanup-tag -y || true
+          gh release create vegan VeganScanner.apk version.txt \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Vegan-Scanner 1.$GITHUB_RUN_NUMBER" \
+            --notes "Auf dem Handy VeganScanner.apk antippen und installieren."
