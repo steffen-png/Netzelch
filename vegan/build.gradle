@@ -35,9 +35,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
         // Das Claude-SDK nutzt neuere Java-Bibliotheksfunktionen; Desugaring liefert sie nach.
-        // Strichcodes aus Fotos lesen (wie in der Hallo-Welt-App)
-    implementation "com.google.zxing:core:3.5.3"
-    coreLibraryDesugaringEnabled true
+        coreLibraryDesugaringEnabled true
     }
 
     packaging {
