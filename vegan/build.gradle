@@ -35,7 +35,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
         // Das Claude-SDK nutzt neuere Java-Bibliotheksfunktionen; Desugaring liefert sie nach.
-        coreLibraryDesugaringEnabled true
+        // Strichcodes aus Fotos lesen (wie in der Hallo-Welt-App)
+    implementation "com.google.zxing:core:3.5.3"
+    coreLibraryDesugaringEnabled true
     }
 
     packaging {
@@ -55,5 +57,7 @@ android {
 dependencies {
     // Offizielles Anthropic-SDK für die Claude API
     implementation "com.anthropic:anthropic-java:3.21.0"
+    // Strichcodes aus Fotos lesen (wie in der Hallo-Welt-App)
+    implementation "com.google.zxing:core:3.5.3"
     coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.5"
 }

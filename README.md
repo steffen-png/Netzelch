@@ -52,11 +52,13 @@ Die App ist eine Merkhilfe und ersetzt keine Leitlinie oder Ausbildung.
 
 Zutatenliste eines Produkts fotografieren, die App fragt Claude (KI von Anthropic) und zeigt an, ob das Produkt vegan ist.
 
-- Großer Knopf „Zutatenliste fotografieren“ öffnet die Kamera, „Bild aus Galerie“ nimmt ein vorhandenes Foto.
-- Ergebnis als große Karte: grün „Vegan“, rot „Nicht vegan“, gelb „Unklar“.
-- Darunter: kritische Zutaten (tierisch) und unsichere Zutaten (z. B. E471, Aromen) jeweils mit Grund, der Spurenhinweis („Kann Spuren von Milch enthalten“ macht ein Produkt **nicht** unvegan), eine kurze Erklärung, der erkannte Text zum Aufklappen und das Foto.
-- Auch fremdsprachige Zutatenlisten werden ausgewertet.
-- „⚙“ oben rechts: Einstellungen mit API-Schlüssel, Version und Update-Knopf. Ein oranger Punkt zeigt ein Update an.
+- Großer Knopf „Zutatenliste fotografieren“ öffnet die Kamera. Das Foto landet erst in einer Ablage: „Jetzt prüfen“ schickt es ab, „+ Weiteres Foto“ ergänzt bis zu 4 Fotos (z. B. wenn die Zutatenliste um eine Ecke geht). Alle Fotos werden zusammen geprüft.
+- „Bild aus Galerie“ nimmt vorhandene Fotos (auch mehrere).
+- „Strichcode scannen“ (kostenlos): Strichcode fotografieren. Die App schaut zuerst im eigenen Verlauf nach, dann in der freien Datenbank Open Food Facts. Weiß die Datenbank es nicht sicher, kann Claude den Zutatentext aus der Datenbank prüfen (günstig, ohne Foto) oder man fotografiert die Zutatenliste. Das Ergebnis wird mit dem Strichcode gespeichert und ist beim nächsten Scan sofort da.
+- Ergebnis als große Karte: grün „Vegan“, rot „Nicht vegan“, gelb „Unklar“, darunter kritische und unsichere Zutaten mit Grund, Spurenhinweis („Kann Spuren von Milch enthalten“ macht ein Produkt **nicht** unvegan), Erklärung, aufklappbarer erkannter Text, die Fotos, Quelle und ungefähre Kosten.
+- „Ergebnis teilen“ verschickt das Ergebnis als Text (z. B. per Messenger).
+- „☰“ oben rechts: Verlauf aller Scans mit Foto, Urteil und Datum (bis 100 Einträge). Antippen öffnet das Ergebnis, lange drücken löscht.
+- „⚙“: Einstellungen mit API-Schlüssel, Modellwahl, Kosten des laufenden Monats, Version und Update-Knopf. Ein oranger Punkt zeigt ein Update an.
 
 ## Installation
 
@@ -75,7 +77,9 @@ Ohne Schlüssel führt der Scan-Knopf direkt zu den Einstellungen.
 
 ## Kosten und Datenschutz
 
-- Jeder Scan ist ein bezahlter API-Aufruf über dein Anthropic-Konto (Modell Claude Opus 5.5). Die Kosten siehst du in der Console unter „Usage“/„Billing“.
+- Jeder Foto-Scan (und jede Prüfung eines Zutatentexts) ist ein bezahlter API-Aufruf über dein Anthropic-Konto. Strichcode-Treffer aus Open Food Facts oder dem Verlauf sind kostenlos.
+- In den Einstellungen wählst du das Modell: „Gründlich“ (Claude Opus 5.5, Standard), „Ausgewogen“ (Claude Sonnet 5.5, etwa halb so teuer) oder „Sparmodus“ (Claude Haiku 5.5, etwa 1/40 der Kosten, bei kniffligen Fällen etwas ungenauer).
+- Die App zeigt nach jedem Scan die ungefähren Kosten und in den Einstellungen die Summe des Monats. Verbindlich ist die Abrechnung in der Console unter „Usage“/„Billing“.
 - Der Schlüssel liegt nur auf dem Handy (privater App-Speicher), nicht im Code und nicht auf GitHub. Wer die App mit deinem Schlüssel benutzt, scannt auf deine Kosten. Die App ist deshalb nur für den privaten Gebrauch gedacht. Gib das Handy mit eingetragenem Schlüssel nicht weiter und teile den Schlüssel nicht.
 - Das Foto wird zur Auswertung an Anthropic geschickt.
 

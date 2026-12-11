@@ -23,6 +23,7 @@ import com.anthropic.models.beta.messages.BetaTextBlockParam;
 import com.anthropic.models.beta.messages.MessageCreateParams;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +34,20 @@ import java.util.Map;
  */
 final class VeganCheck {
 
-    static final String MODEL = "claude-opus-5-5";
+    /** Wählbare Modelle: id, Anzeigename, Preis in US-$ je Million Eingabe-/Ausgabe-Token. */
+    static final String MODEL_OPUS = "claude-opus-5-5";
+    static final String MODEL_SONNET = "claude-sonnet-5-5";
+    static final String MODEL_HAIKU = "claude-haiku-5-5";
+
+    /** Ungefähre Kosten in US-$ für die gemeldeten Token. */
+    static double cost(String model, long inputTokens, long outputTokens) {
+        double in, out;
+        if (model.startsWith("claude-haiku")) { in = 0.10; out = 0.50; }
+        else if (model.startsWith("claude-sonnet")) { in = 2; out = 10; }
+        else if (model.startsWith("claude-opus-5-5")) { in = 4; out = 20; }
+        else { in = 5; out = 25; } // ältere Opus-Modelle (z. B. als Ersatzmodell)
+        return (inputTokens * in + outputTokens * out) / 1_000_000.0;
+    }
 
     /** Ergebnis: entweder JSON (Erfolg) oder eine verständliche deutsche Fehlermeldung. */
     static final class Result {
@@ -41,6 +55,9 @@ final class VeganCheck {
         final String error;
         /** true, wenn der Fehler am API-Schlüssel liegt (dann zu den Einstellungen führen). */
         final boolean keyProblem;
+        /** Modell, das tatsächlich geantwortet hat, und ungefähre Kosten (0, wenn keine Antwort kam). */
+        String model = "";
+        double costUsd;
 
         private Result(String json, String error, boolean keyProblem) {
             this.json = json;
@@ -50,6 +67,12 @@ final class VeganCheck {
 
         static Result ok(String json) {
             return new Result(json, null, false);
+        }
+
+        Result withCost(String model, double costUsd) {
+            this.model = model;
+            this.costUsd = costUsd;
+            return this;
         }
 
         static Result fail(String error) {
@@ -107,7 +130,12 @@ final class VeganCheck {
             "miel, gélatine). Nenne die Zutaten in den Listen so, wie sie auf der Packung stehen, bei",
             "fremder Sprache mit deutscher Übersetzung in Klammern.",
             "",
-            "Felder: erkannter_text = die gelesene Zutatenliste möglichst wörtlich (leer, wenn keine zu",
+            "Mehrere Fotos zeigen dasselbe Produkt (z. B. Vorder- und Rückseite oder eine Zutatenliste,",
+            "die über eine Kante geht); werte sie zusammen aus. Bekommst du statt eines Fotos nur einen",
+            "Zutatentext (aus einer Produktdatenbank), beurteile diesen Text.",
+            "",
+            "Felder: produkt = Produktname und Marke, falls auf dem Foto erkennbar, sonst leer.",
+            "erkannter_text = die gelesene Zutatenliste möglichst wörtlich (leer, wenn keine zu",
             "sehen ist). erklaerung = 1 bis 3 kurze Sätze auf Deutsch, die das Urteil begründen.",
             "grund = kurze Begründung je Zutat (z. B. „aus Milch“, „kann aus Schweinefett stammen“).");
 
@@ -125,6 +153,7 @@ final class VeganCheck {
         return BetaJsonOutputFormat.Schema.builder()
                 .putAdditionalProperty("type", JsonValue.from("object"))
                 .putAdditionalProperty("properties", JsonValue.from(Map.of(
+                        "produkt", Map.of("type", "string"),
                         "verdict", Map.of("type", "string",
                                 "enum", List.of("vegan", "nicht_vegan", "unklar")),
                         "kritische_zutaten", Map.of("type", "array", "items", item),
@@ -133,58 +162,81 @@ final class VeganCheck {
                         "erkannter_text", Map.of("type", "string"),
                         "erklaerung", Map.of("type", "string"))))
                 .putAdditionalProperty("required", JsonValue.from(List.of(
-                        "verdict", "kritische_zutaten", "unsichere_zutaten",
+                        "produkt", "verdict", "kritische_zutaten", "unsichere_zutaten",
                         "spurenhinweis", "erkannter_text", "erklaerung")))
                 .putAdditionalProperty("additionalProperties", JsonValue.from(false))
                 .build();
     }
 
-    static Result analyze(String apiKey, byte[] jpeg) {
+    /**
+     * Prüft Fotos (JPEG) oder, wenn keine Fotos übergeben werden, einen Zutatentext.
+     * @param model eine der MODEL_*-Konstanten
+     */
+    static Result analyze(String apiKey, String model, List<byte[]> jpegs, String ingredientsText) {
         AnthropicClient client = AnthropicOkHttpClient.builder()
                 .apiKey(apiKey)
                 .timeout(Duration.ofMinutes(3))
                 .build();
         try {
-            MessageCreateParams params = MessageCreateParams.builder()
-                    .model(MODEL)
+            List<BetaContentBlockParam> content = new ArrayList<>();
+            for (byte[] jpeg : jpegs) {
+                content.add(BetaContentBlockParam.ofImage(BetaImageBlockParam.builder()
+                        .source(BetaBase64ImageSource.builder()
+                                .mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG)
+                                .data(Base64.getEncoder().encodeToString(jpeg))
+                                .build())
+                        .build()));
+            }
+            String question;
+            if (!jpegs.isEmpty()) {
+                question = jpegs.size() == 1
+                        ? "Ist dieses Produkt vegan? Prüfe die Zutatenliste auf dem Foto."
+                        : "Ist dieses Produkt vegan? Die " + jpegs.size()
+                                + " Fotos zeigen dasselbe Produkt. Prüfe die Zutatenliste.";
+            } else {
+                question = "Ist dieses Produkt vegan? Zutatenliste aus einer Produktdatenbank:\n\n"
+                        + ingredientsText;
+            }
+            content.add(BetaContentBlockParam.ofText(BetaTextBlockParam.builder().text(question).build()));
+
+            MessageCreateParams.Builder builder = MessageCreateParams.builder()
+                    .model(model)
                     .maxTokens(16000L)
                     .system(SYSTEM_PROMPT)
                     .outputConfig(BetaOutputConfig.builder()
                             .effort(BetaOutputConfig.Effort.MEDIUM)
                             .format(BetaJsonOutputFormat.builder().schema(schema()).build())
                             .build())
-                    // Lehnt das Modell ab, beantwortet automatisch ein passendes anderes Modell.
-                    .fallbacksDefault()
-                    .addBeta(AnthropicBeta.of("server-side-fallback-2026-07-01"))
-                    .addUserMessageOfContentBlockParams(List.of(
-                            BetaContentBlockParam.ofImage(BetaImageBlockParam.builder()
-                                    .source(BetaBase64ImageSource.builder()
-                                            .mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG)
-                                            .data(Base64.getEncoder().encodeToString(jpeg))
-                                            .build())
-                                    .build()),
-                            BetaContentBlockParam.ofText(BetaTextBlockParam.builder()
-                                    .text("Ist dieses Produkt vegan? Prüfe die Zutatenliste auf dem Foto.")
-                                    .build())))
-                    .build();
+                    .addUserMessageOfContentBlockParams(content);
+            if (!MODEL_HAIKU.equals(model)) {
+                // Lehnt das Modell ab, beantwortet automatisch ein passendes anderes Modell.
+                // (Für Haiku gibt es diese Ersatzmodelle nicht.)
+                builder.fallbacksDefault()
+                        .addBeta(AnthropicBeta.of("server-side-fallback-2026-07-01"));
+            }
+            MessageCreateParams params = builder.build();
 
             BetaMessage response = client.beta().messages().create(params);
+            String used = response.model().asString();
+            double cost = cost(used, response.usage().inputTokens(), response.usage().outputTokens());
 
             BetaStopReason stop = response.stopReason().orElse(null);
             if (BetaStopReason.REFUSAL.equals(stop)) {
                 return Result.fail("Claude hat die Auswertung dieses Fotos abgelehnt. "
-                        + "Bitte nur die Zutatenliste fotografieren und erneut versuchen.");
+                        + "Bitte nur die Zutatenliste fotografieren und erneut versuchen.")
+                        .withCost(used, cost);
             }
             if (BetaStopReason.MAX_TOKENS.equals(stop)) {
                 return Result.fail("Die Antwort war zu lang und wurde abgeschnitten. "
-                        + "Bitte erneut versuchen.");
+                        + "Bitte erneut versuchen.").withCost(used, cost);
             }
             StringBuilder text = new StringBuilder();
             response.content().forEach(block -> block.text().ifPresent(t -> text.append(t.text())));
             if (text.length() == 0) {
-                return Result.fail("Claude hat keine Antwort geliefert. Bitte erneut versuchen.");
+                return Result.fail("Claude hat keine Antwort geliefert. Bitte erneut versuchen.")
+                        .withCost(used, cost);
             }
-            return Result.ok(text.toString());
+            return Result.ok(text.toString()).withCost(used, cost);
         } catch (UnauthorizedException e) {
             return Result.keyFail("Der API-Schlüssel ist ungültig. Bitte in den Einstellungen prüfen.");
         } catch (PermissionDeniedException e) {

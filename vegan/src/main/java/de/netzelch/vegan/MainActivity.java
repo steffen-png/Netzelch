@@ -1,7 +1,9 @@
 package de.netzelch.vegan;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
@@ -21,9 +23,12 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -32,18 +37,25 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 
 /**
- * Vegan-Scanner: Zutatenliste fotografieren, Claude prüft, ob das Produkt vegan ist.
- * Hauptansicht mit Scan-Knöpfen und Ergebniskarte, dazu eine Einstellungs-Ansicht
- * (API-Schlüssel, Version, Update).
+ * Vegan-Scanner: Zutatenliste fotografieren (Claude prüft) oder Strichcode scannen
+ * (Open Food Facts, kostenlos). Drei Ansichten: Hauptansicht, Verlauf, Einstellungen.
  */
 public class MainActivity extends Activity {
 
     private static final int REQ_CAMERA = 1;
     private static final int REQ_GALLERY = 2;
+    private static final int REQ_BARCODE = 3;
+    private static final int MAX_PHOTOS = 4;
 
     private static final String KEY_API = "api_key";
+    private static final String KEY_MODEL = "model";
     private static final String KEY_SELF_UPDATE_BLOCKED = "self_update_blocked";
 
     private static final int BG = Color.rgb(0x12, 0x14, 0x1A);
@@ -55,21 +67,36 @@ public class MainActivity extends Activity {
     private static final int YELLOW = Color.rgb(0xE3, 0xB3, 0x41);
     private static final int WARN = Color.rgb(0xE8, 0x8B, 0x1A);
     private static final int LINK = Color.rgb(0x9E, 0xC5, 0xFF);
+    private static final int DARK = Color.rgb(0x1B, 0x1F, 0x2A);
 
-    private ScrollView mainView, settingsView;
-    private Button scanButton, galleryButton;
+    // Ansichten
+    private ScrollView mainView, historyView, settingsView;
+    private Button scanButton, barcodeButton, galleryButton;
+    private LinearLayout trayBox, trayThumbs;
+    private TextView trayTitle;
+    private Button trayCheck, trayAdd;
     private LinearLayout progressBox;
-    private TextView message;
+    private TextView progressText;
+    private LinearLayout messageBox;
+    private TextView messageText;
+    private LinearLayout messageActions;
     private LinearLayout resultBox;
-    private ImageView preview;
     private TextView settingsDot;
+    private LinearLayout historyList;
 
     private EditText keyInput;
-    private TextView keyStatus, settingsHint;
+    private TextView keyStatus, settingsHint, costStatus;
+    private RadioGroup modelGroup;
     private TextView updateStatus;
     private Button updateButton;
 
-    private boolean scanning;
+    // Zustand
+    private final List<ImageUtil.Prepared> tray = new ArrayList<>();
+    /** Strichcode, der zum nächsten Claude-Ergebnis gespeichert wird (aus Foto oder Strichcode-Scan). */
+    private String pendingBarcode = "";
+    private String pendingProduct = "";
+    private History.Entry shownEntry;
+    private boolean busy;
     private boolean updateBusy;
     private int latestVersion = -1;
 
@@ -79,10 +106,12 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         mainView = buildMain();
+        historyView = buildHistory();
         settingsView = buildSettings();
         root.addView(mainView);
+        root.addView(historyView);
         root.addView(settingsView);
-        settingsView.setVisibility(View.GONE);
+        showMain();
         setContentView(root);
         checkForUpdate();
     }
@@ -98,14 +127,20 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (settingsView.getVisibility() == View.VISIBLE) {
-            showSettings(false, null);
+        if (mainView.getVisibility() != View.VISIBLE) {
+            showMain();
         } else {
             super.onBackPressed();
         }
     }
 
-    // ------------------------------------------------------------------ Hauptansicht
+    private void showMain() {
+        mainView.setVisibility(View.VISIBLE);
+        historyView.setVisibility(View.GONE);
+        settingsView.setVisibility(View.GONE);
+    }
+
+    // ================================================================== Hauptansicht
 
     private ScrollView buildMain() {
         LinearLayout col = column();
@@ -115,11 +150,15 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text("Vegan-Scanner", 24, true);
-        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(text("Vegan-Scanner", 24, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView historyIcon = text("☰", 24, false);
+        historyIcon.setPadding(dp(12), dp(4), dp(8), dp(4));
+        historyIcon.setOnClickListener(v -> showHistory());
+        header.addView(historyIcon);
         settingsDot = text("⚙", 26, false);
-        settingsDot.setPadding(dp(12), dp(4), dp(4), dp(4));
-        settingsDot.setOnClickListener(v -> showSettings(true, null));
+        settingsDot.setPadding(dp(8), dp(4), dp(4), dp(4));
+        settingsDot.setOnClickListener(v -> showSettings(null));
         header.addView(settingsDot);
         col.addView(header);
 
@@ -130,58 +169,109 @@ public class MainActivity extends Activity {
         scanButton.setTypeface(Typeface.DEFAULT_BOLD);
         scanButton.setTextColor(Color.WHITE);
         scanButton.setBackground(rounded(GREEN, 14));
-        scanButton.setOnClickListener(v -> startScan(true));
+        scanButton.setOnClickListener(v -> takeIngredientPhoto());
         LinearLayout.LayoutParams big = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(96));
         big.topMargin = dp(18);
         col.addView(scanButton, big);
 
-        galleryButton = new Button(this);
-        galleryButton.setText("Bild aus Galerie");
-        galleryButton.setAllCaps(false);
-        galleryButton.setTextColor(SOFT);
-        galleryButton.setBackground(rounded(CARD, 10));
-        galleryButton.setOnClickListener(v -> startScan(false));
-        LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        small.gravity = Gravity.CENTER_HORIZONTAL;
-        small.topMargin = dp(10);
-        col.addView(galleryButton, small);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        barcodeButton = smallButton("Strichcode scannen");
+        barcodeButton.setOnClickListener(v -> takeBarcodePhoto());
+        galleryButton = smallButton("Bild aus Galerie");
+        galleryButton.setOnClickListener(v -> pickFromGallery());
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        row.addView(barcodeButton, half);
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        half2.leftMargin = dp(10);
+        row.addView(galleryButton, half2);
+        LinearLayout.LayoutParams rowLp = matchWrap();
+        rowLp.topMargin = dp(10);
+        col.addView(row, rowLp);
+
+        TextView free = text("Strichcode: kostenlos über die Datenbank Open Food Facts", 12, false);
+        free.setTextColor(MUTED);
+        free.setGravity(Gravity.CENTER);
+        free.setPadding(0, dp(6), 0, 0);
+        col.addView(free, matchWrap());
+
+        // Ablage für ein oder mehrere Fotos vor dem Prüfen
+        trayBox = column();
+        trayBox.setBackground(rounded(CARD, 14));
+        trayBox.setPadding(dp(14), dp(12), dp(14), dp(14));
+        trayTitle = text("", 16, true);
+        trayBox.addView(trayTitle);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        trayThumbs = new LinearLayout(this);
+        trayThumbs.setOrientation(LinearLayout.HORIZONTAL);
+        hs.addView(trayThumbs);
+        LinearLayout.LayoutParams hsLp = matchWrap();
+        hsLp.topMargin = dp(10);
+        trayBox.addView(hs, hsLp);
+        trayCheck = new Button(this);
+        trayCheck.setAllCaps(false);
+        trayCheck.setTextSize(18);
+        trayCheck.setTypeface(Typeface.DEFAULT_BOLD);
+        trayCheck.setTextColor(Color.WHITE);
+        trayCheck.setBackground(rounded(GREEN, 12));
+        trayCheck.setOnClickListener(v -> checkTray());
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
+        tcLp.topMargin = dp(12);
+        trayBox.addView(trayCheck, tcLp);
+        LinearLayout trayRow = new LinearLayout(this);
+        trayRow.setOrientation(LinearLayout.HORIZONTAL);
+        trayAdd = smallButton("+ Weiteres Foto");
+        trayAdd.setOnClickListener(v -> takeIngredientPhoto());
+        Button trayDrop = smallButton("Verwerfen");
+        trayDrop.setOnClickListener(v -> clearTray());
+        trayRow.addView(trayAdd, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams dropLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        dropLp.leftMargin = dp(10);
+        trayRow.addView(trayDrop, dropLp);
+        LinearLayout.LayoutParams trLp = matchWrap();
+        trLp.topMargin = dp(8);
+        trayBox.addView(trayRow, trLp);
+        TextView trayHint = text("Geht die Zutatenliste um eine Ecke? Einfach ein weiteres Foto "
+                + "hinzufügen (bis zu " + MAX_PHOTOS + "). Alle Fotos werden zusammen geprüft.", 12, false);
+        trayHint.setTextColor(MUTED);
+        trayHint.setPadding(0, dp(8), 0, 0);
+        trayBox.addView(trayHint);
+        trayBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams tbLp = matchWrap();
+        tbLp.topMargin = dp(18);
+        col.addView(trayBox, tbLp);
 
         progressBox = new LinearLayout(this);
         progressBox.setOrientation(LinearLayout.HORIZONTAL);
         progressBox.setGravity(Gravity.CENTER);
         progressBox.setPadding(0, dp(20), 0, 0);
         progressBox.addView(new ProgressBar(this));
-        TextView wait = text("Claude liest die Zutaten …", 16, false);
-        wait.setPadding(dp(12), 0, 0, 0);
-        progressBox.addView(wait);
+        progressText = text("", 16, false);
+        progressText.setPadding(dp(12), 0, 0, 0);
+        progressBox.addView(progressText);
         progressBox.setVisibility(View.GONE);
         col.addView(progressBox);
 
-        message = text("", 15, false);
-        message.setTextColor(SOFT);
-        message.setPadding(dp(14), dp(12), dp(14), dp(12));
-        message.setBackground(rounded(CARD, 10));
-        message.setVisibility(View.GONE);
+        messageBox = column();
+        messageBox.setBackground(rounded(CARD, 10));
+        messageBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+        messageText = text("", 15, false);
+        messageText.setTextColor(SOFT);
+        messageBox.addView(messageText);
+        messageActions = column();
+        messageBox.addView(messageActions, matchWrap());
+        messageBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams mlp = matchWrap();
         mlp.topMargin = dp(18);
-        col.addView(message, mlp);
+        col.addView(messageBox, mlp);
 
         resultBox = column();
         resultBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams rlp = matchWrap();
         rlp.topMargin = dp(18);
         col.addView(resultBox, rlp);
-
-        preview = new ImageView(this);
-        preview.setAdjustViewBounds(true);
-        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setVisibility(View.GONE);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(240));
-        plp.topMargin = dp(14);
-        col.addView(preview, plp);
 
         TextView hint = text("KI-Einschätzung, im Zweifel Verpackung prüfen.", 12, false);
         hint.setTextColor(MUTED);
@@ -192,35 +282,65 @@ public class MainActivity extends Activity {
         return scroll(col);
     }
 
-    private void startScan(boolean camera) {
-        if (scanning) return;
-        if (apiKey().isEmpty()) {
-            showSettings(true, "Bitte zuerst deinen Anthropic-API-Schlüssel eintragen.");
+    // ------------------------------------------------------------------ Fotos aufnehmen
+
+    private void takeIngredientPhoto() {
+        if (busy) return;
+        if (tray.size() >= MAX_PHOTOS) {
+            showMessage("Mehr als " + MAX_PHOTOS + " Fotos pro Produkt gehen nicht. Bitte jetzt prüfen.");
             return;
         }
+        if (apiKey().isEmpty()) {
+            showSettings("Bitte zuerst deinen Anthropic-API-Schlüssel eintragen.");
+            return;
+        }
+        launchCamera(REQ_CAMERA);
+    }
+
+    private void takeBarcodePhoto() {
+        if (busy) return;
+        launchCamera(REQ_BARCODE);
+    }
+
+    private void launchCamera(int request) {
+        File f = ScanFileProvider.file(this);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+        Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        i.putExtra(MediaStore.EXTRA_OUTPUT, ScanFileProvider.uri());
+        i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
-            if (camera) {
-                File f = ScanFileProvider.file(this);
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
-                Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                i.putExtra(MediaStore.EXTRA_OUTPUT, ScanFileProvider.uri());
-                i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivityForResult(i, REQ_CAMERA);
-            } else {
-                Intent i;
-                if (Build.VERSION.SDK_INT >= 33) {
-                    i = new Intent(MediaStore.ACTION_PICK_IMAGES);
-                } else {
-                    i = new Intent(Intent.ACTION_GET_CONTENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                }
-                i.setType("image/*");
-                startActivityForResult(i, REQ_GALLERY);
-            }
+            startActivityForResult(i, request);
         } catch (ActivityNotFoundException e) {
-            showMessage(camera ? "Keine Kamera-App gefunden. Bitte „Bild aus Galerie“ nutzen."
-                    : "Keine Galerie-App gefunden.");
+            showMessage("Keine Kamera-App gefunden. Bitte „Bild aus Galerie“ nutzen.");
+        }
+    }
+
+    private void pickFromGallery() {
+        if (busy) return;
+        if (apiKey().isEmpty()) {
+            showSettings("Bitte zuerst deinen Anthropic-API-Schlüssel eintragen.");
+            return;
+        }
+        int free = MAX_PHOTOS - tray.size();
+        if (free <= 0) {
+            showMessage("Mehr als " + MAX_PHOTOS + " Fotos pro Produkt gehen nicht. Bitte jetzt prüfen.");
+            return;
+        }
+        Intent i;
+        if (Build.VERSION.SDK_INT >= 33) {
+            i = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            if (free > 1) i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, free);
+        } else {
+            i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        i.setType("image/*");
+        try {
+            startActivityForResult(i, REQ_GALLERY);
+        } catch (ActivityNotFoundException e) {
+            showMessage("Keine Galerie-App gefunden.");
         }
     }
 
@@ -228,97 +348,305 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK) return;
-        Uri uri = null;
-        if (requestCode == REQ_CAMERA) {
+        List<Uri> uris = new ArrayList<>();
+        if (requestCode == REQ_CAMERA || requestCode == REQ_BARCODE) {
             File f = ScanFileProvider.file(this);
-            if (f.length() > 0) uri = Uri.fromFile(f);
+            if (f.length() > 0) uris.add(Uri.fromFile(f));
         } else if (requestCode == REQ_GALLERY && data != null) {
-            uri = data.getData();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int k = 0; k < clip.getItemCount(); k++) uris.add(clip.getItemAt(k).getUri());
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
         }
-        if (uri == null) {
+        if (uris.isEmpty()) {
             showMessage("Es kam kein Foto an. Bitte noch einmal versuchen.");
             return;
         }
-        runScan(uri);
+        if (requestCode == REQ_BARCODE) {
+            readBarcode(uris.get(0));
+        } else {
+            addToTray(uris);
+        }
     }
 
-    private void runScan(Uri uri) {
-        String key = apiKey();
-        setScanning(true);
+    /** Fotos aufbereiten und in die Ablage legen. Ein Strichcode darauf wird gemerkt. */
+    private void addToTray(List<Uri> uris) {
+        setBusy(true, "Foto wird vorbereitet …");
         new Thread(() -> {
-            ImageUtil.Prepared img;
-            try {
-                img = ImageUtil.prepare(getContentResolver(), uri);
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    setScanning(false);
-                    showMessage("Das Foto konnte nicht gelesen werden. Bitte erneut versuchen.");
-                });
-                return;
+            List<ImageUtil.Prepared> added = new ArrayList<>();
+            String code = null;
+            for (Uri u : uris) {
+                if (tray.size() + added.size() >= MAX_PHOTOS) break;
+                try {
+                    ImageUtil.Prepared p = ImageUtil.prepare(getContentResolver(), u);
+                    added.add(p);
+                    if (code == null) code = BarcodeUtil.decode(p.preview);
+                } catch (Exception ignored) {
+                    // Unlesbares Bild überspringen
+                }
             }
-            Bitmap shown = img.preview;
-            runOnUiThread(() -> {
-                preview.setImageBitmap(shown);
-                preview.setVisibility(View.VISIBLE);
-            });
-            VeganCheck.Result result = VeganCheck.analyze(key, img.jpeg);
+            String foundCode = code;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                setScanning(false);
-                if (result.json != null) {
-                    showResult(result.json);
-                } else if (result.keyProblem) {
-                    showMessage(result.error);
-                    showSettings(true, result.error);
+                setBusy(false, null);
+                if (added.isEmpty()) {
+                    showMessage("Das Foto konnte nicht gelesen werden. Bitte erneut versuchen.");
+                    return;
+                }
+                if (foundCode != null) pendingBarcode = foundCode;
+                tray.addAll(added);
+                resultBox.setVisibility(View.GONE);
+                messageBox.setVisibility(View.GONE);
+                refreshTray();
+            });
+        }).start();
+    }
+
+    private void refreshTray() {
+        trayThumbs.removeAllViews();
+        for (int k = 0; k < tray.size(); k++) {
+            trayThumbs.addView(thumbView(tray.get(k).preview, 120));
+        }
+        int n = tray.size();
+        trayTitle.setText(n == 1 ? "1 Foto bereit" : n + " Fotos bereit");
+        trayCheck.setText(n == 1 ? "Jetzt prüfen" : "Jetzt prüfen (" + n + " Fotos)");
+        trayAdd.setEnabled(n < MAX_PHOTOS);
+        trayBox.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
+        if (n > 0) mainView.post(() -> mainView.smoothScrollTo(0, trayBox.getTop()));
+    }
+
+    private void clearTray() {
+        for (ImageUtil.Prepared p : tray) p.preview.recycle();
+        tray.clear();
+        pendingBarcode = "";
+        pendingProduct = "";
+        refreshTray();
+    }
+
+    private void checkTray() {
+        if (busy || tray.isEmpty()) return;
+        List<byte[]> jpegs = new ArrayList<>();
+        List<Bitmap> photos = new ArrayList<>();
+        for (ImageUtil.Prepared p : tray) {
+            jpegs.add(p.jpeg);
+            photos.add(p.preview);
+        }
+        runClaude(jpegs, null, photos, History.SOURCE_CLAUDE);
+    }
+
+    // ------------------------------------------------------------------ Claude
+
+    private void runClaude(List<byte[]> jpegs, String text, List<Bitmap> photos, String source) {
+        String key = apiKey();
+        if (key.isEmpty()) {
+            showSettings("Bitte zuerst deinen Anthropic-API-Schlüssel eintragen.");
+            return;
+        }
+        String model = model();
+        String barcode = pendingBarcode;
+        String productHint = pendingProduct;
+        setBusy(true, "Claude liest die Zutaten …");
+        trayBox.setVisibility(View.GONE);
+        new Thread(() -> {
+            VeganCheck.Result r = VeganCheck.analyze(key, model, jpegs, text);
+            if (r.costUsd > 0) History.addCost(this, r.costUsd);
+            History.Entry entry = null;
+            if (r.json != null) {
+                try {
+                    entry = new History.Entry();
+                    entry.id = System.currentTimeMillis();
+                    entry.source = source;
+                    entry.model = r.model;
+                    entry.cost = r.costUsd;
+                    entry.barcode = barcode;
+                    entry.result = new JSONObject(r.json);
+                    String product = entry.result.optString("produkt", "").trim();
+                    entry.product = product.isEmpty() ? productHint : product;
+                    History.add(this, entry, photos);
+                } catch (JSONException e) {
+                    entry = null;
+                }
+            }
+            History.Entry done = entry;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                setBusy(false, null);
+                if (done != null) {
+                    tray.clear();
+                    pendingBarcode = "";
+                    pendingProduct = "";
+                    refreshTray();
+                    showResult(done, photos, null);
+                } else if (r.json != null) {
+                    trayBox.setVisibility(tray.isEmpty() ? View.GONE : View.VISIBLE);
+                    showMessage("Die Antwort von Claude war nicht lesbar. Bitte erneut versuchen.");
                 } else {
-                    showMessage(result.error);
+                    trayBox.setVisibility(tray.isEmpty() ? View.GONE : View.VISIBLE);
+                    showMessage(r.error);
+                    if (r.keyProblem) showSettings(r.error);
                 }
             });
         }).start();
     }
 
-    private void setScanning(boolean on) {
-        scanning = on;
+    // ------------------------------------------------------------------ Strichcode
+
+    private void readBarcode(Uri uri) {
+        setBusy(true, "Strichcode wird gelesen …");
+        new Thread(() -> {
+            String code = null;
+            try {
+                ImageUtil.Prepared p = ImageUtil.prepare(getContentResolver(), uri);
+                code = BarcodeUtil.decode(p.preview);
+                p.preview.recycle();
+            } catch (Exception ignored) {
+                // wie „kein Strichcode“ behandeln
+            }
+            if (code == null) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    setBusy(false, null);
+                    showMessage("Kein Strichcode erkannt. Bitte näher herangehen, den Strichcode "
+                            + "waagerecht und scharf fotografieren.",
+                            action("Noch einmal versuchen", this::takeBarcodePhoto),
+                            action("Zutatenliste fotografieren", this::takeIngredientPhoto));
+                });
+                return;
+            }
+            String barcode = code;
+
+            // 1. Schon einmal gescannt? Dann kostenlos aus dem Verlauf.
+            History.Entry known = History.findBarcode(this, barcode);
+            if (known != null) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    setBusy(false, null);
+                    showResult(known, loadThumbs(known), "Aus deinem Verlauf vom " + date(known.id));
+                });
+                return;
+            }
+
+            // 2. Open Food Facts fragen.
+            runOnUiThread(() -> progressText.setText("Suche in Open Food Facts …"));
+            OpenFoodFacts.Product product;
+            try {
+                product = OpenFoodFacts.lookup(barcode,
+                        "VeganScanner/" + BuildConfigInfo.versionName(this) + " (private Android app)");
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    setBusy(false, null);
+                    pendingBarcode = barcode;
+                    showMessage("Open Food Facts ist gerade nicht erreichbar (Strichcode " + barcode
+                                    + "). Du kannst stattdessen die Zutatenliste fotografieren.",
+                            action("Zutatenliste fotografieren", this::takeIngredientPhoto));
+                });
+                return;
+            }
+
+            History.Entry entry = null;
+            if (product.result != null) {
+                entry = new History.Entry();
+                entry.id = System.currentTimeMillis();
+                entry.source = History.SOURCE_OFF;
+                entry.barcode = barcode;
+                entry.product = product.name;
+                entry.result = product.result;
+                History.add(this, entry, new ArrayList<>());
+            }
+            History.Entry done = entry;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                setBusy(false, null);
+                if (done != null) {
+                    showResult(done, new ArrayList<>(), null);
+                    return;
+                }
+                // Kein sicheres Ergebnis: Strichcode für den nächsten Claude-Scan merken.
+                pendingBarcode = barcode;
+                pendingProduct = product.found ? product.name : "";
+                String head = product.found
+                        ? "„" + product.name + "“: " + product.unclearReason
+                        : "Das Produkt (Strichcode " + barcode + ") ist nicht in Open Food Facts.";
+                List<View> actions = new ArrayList<>();
+                if (product.found && !product.ingredientsText.isEmpty()) {
+                    String ingredients = product.ingredientsText;
+                    actions.add(action("Zutatentext von Claude prüfen lassen",
+                            () -> runClaude(new ArrayList<>(), ingredients, new ArrayList<>(),
+                                    History.SOURCE_TEXT)));
+                }
+                actions.add(action("Zutatenliste fotografieren", this::takeIngredientPhoto));
+                showMessage(head + "\n\nDas Ergebnis wird mit dem Strichcode gespeichert, "
+                        + "beim nächsten Scan ist es dann sofort da.", actions.toArray(new View[0]));
+            });
+        }).start();
+    }
+
+    // ------------------------------------------------------------------ Anzeige
+
+    private void setBusy(boolean on, String text) {
+        busy = on;
         scanButton.setEnabled(!on);
+        barcodeButton.setEnabled(!on);
         galleryButton.setEnabled(!on);
+        trayCheck.setEnabled(!on);
         scanButton.setAlpha(on ? 0.5f : 1f);
         progressBox.setVisibility(on ? View.VISIBLE : View.GONE);
         if (on) {
-            message.setVisibility(View.GONE);
+            progressText.setText(text);
+            messageBox.setVisibility(View.GONE);
             resultBox.setVisibility(View.GONE);
+            mainView.post(() -> mainView.smoothScrollTo(0, progressBox.getTop()));
         }
     }
 
-    private void showMessage(String text) {
-        message.setText(text);
-        message.setVisibility(View.VISIBLE);
+    private void showMessage(String text, View... actions) {
+        messageText.setText(text);
+        messageActions.removeAllViews();
+        for (View a : actions) {
+            LinearLayout.LayoutParams lp = matchWrap();
+            lp.topMargin = dp(8);
+            messageActions.addView(a, lp);
+        }
+        messageBox.setVisibility(View.VISIBLE);
+        resultBox.setVisibility(View.GONE);
+        mainView.post(() -> mainView.smoothScrollTo(0, messageBox.getTop()));
     }
 
-    // ------------------------------------------------------------------ Ergebnis
+    private Button action(String label, Runnable r) {
+        Button b = smallButton(label);
+        b.setOnClickListener(v -> r.run());
+        return b;
+    }
 
-    private void showResult(String json) {
-        JSONObject o;
-        try {
-            o = new JSONObject(json);
-        } catch (JSONException e) {
-            showMessage("Die Antwort von Claude war nicht lesbar. Bitte erneut versuchen.");
-            return;
-        }
+    /** Zeigt ein Ergebnis (neu oder aus dem Verlauf) als große Karte. */
+    private void showResult(History.Entry e, List<Bitmap> photos, String note) {
+        shownEntry = e;
+        showMain();
+        messageBox.setVisibility(View.GONE);
         resultBox.removeAllViews();
+        JSONObject o = e.result;
 
-        String verdict = o.optString("verdict", "unklar");
         int color;
         String label;
         int fg = Color.WHITE;
-        switch (verdict) {
+        switch (e.verdict()) {
             case "vegan": color = GREEN; label = "✓ Vegan"; break;
             case "nicht_vegan": color = RED; label = "✗ Nicht vegan"; break;
-            default: color = YELLOW; label = "? Unklar"; fg = Color.rgb(0x1B, 0x1F, 0x2A); break;
+            default: color = YELLOW; label = "? Unklar"; fg = DARK; break;
         }
 
         LinearLayout card = column();
         card.setBackground(rounded(color, 16));
         card.setPadding(dp(18), dp(18), dp(18), dp(18));
+        if (!e.product.isEmpty()) {
+            TextView p = text(e.product, 15, true);
+            p.setTextColor(fg);
+            p.setAlpha(0.85f);
+            card.addView(p);
+        }
         TextView big = text(label, 34, true);
         big.setTextColor(fg);
         card.addView(big);
@@ -354,8 +682,91 @@ public class MainActivity extends Activity {
             });
         }
 
+        // Herkunft, Kosten, Datum
+        TextView meta = text(metaLine(e, note), 13, false);
+        meta.setTextColor(MUTED);
+        meta.setPadding(dp(4), dp(12), dp(4), 0);
+        resultBox.addView(meta, matchWrap());
+
+        Button share = smallButton("Ergebnis teilen");
+        share.setOnClickListener(v -> share(e));
+        LinearLayout.LayoutParams slp = matchWrap();
+        slp.topMargin = dp(10);
+        resultBox.addView(share, slp);
+
+        if (!photos.isEmpty()) {
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            LinearLayout strip = new LinearLayout(this);
+            strip.setOrientation(LinearLayout.HORIZONTAL);
+            for (Bitmap b : photos) strip.addView(thumbView(b, 200));
+            hs.addView(strip);
+            LinearLayout.LayoutParams hlp = matchWrap();
+            hlp.topMargin = dp(12);
+            resultBox.addView(hs, hlp);
+        }
+
         resultBox.setVisibility(View.VISIBLE);
         mainView.post(() -> mainView.smoothScrollTo(0, resultBox.getTop()));
+    }
+
+    private String metaLine(History.Entry e, String note) {
+        StringBuilder s = new StringBuilder();
+        if (note != null) s.append(note).append(" · kostenlos\n");
+        switch (e.source) {
+            case History.SOURCE_OFF:
+                s.append("Quelle: Open Food Facts (Strichcode ").append(e.barcode).append(")");
+                if (note == null) s.append(" · kostenlos");
+                break;
+            case History.SOURCE_TEXT:
+                s.append("Quelle: Zutatentext aus Open Food Facts, geprüft von Claude ")
+                        .append(modelName(e.model));
+                break;
+            default:
+                s.append("Quelle: Claude ").append(modelName(e.model));
+                break;
+        }
+        if (!History.SOURCE_OFF.equals(e.source) && note == null) {
+            s.append(" · ca. ").append(History.formatUsd(e.cost));
+        }
+        if (note == null) s.append(" · ").append(date(e.id));
+        if (!e.barcode.isEmpty() && !History.SOURCE_OFF.equals(e.source)) {
+            s.append("\nGespeichert mit Strichcode ").append(e.barcode)
+                    .append(" – beim nächsten Strichcode-Scan sofort da.");
+        }
+        return s.toString();
+    }
+
+    private void share(History.Entry e) {
+        JSONObject o = e.result;
+        StringBuilder s = new StringBuilder();
+        if (!e.product.isEmpty()) s.append(e.product).append(": ");
+        switch (e.verdict()) {
+            case "vegan": s.append("VEGAN ✓"); break;
+            case "nicht_vegan": s.append("NICHT VEGAN ✗"); break;
+            default: s.append("UNKLAR ?"); break;
+        }
+        s.append("\n\n").append(o.optString("erklaerung", "").trim());
+        appendList(s, "Kritische Zutaten", o.optJSONArray("kritische_zutaten"));
+        appendList(s, "Unsichere Zutaten", o.optJSONArray("unsichere_zutaten"));
+        String traces = o.optString("spurenhinweis", "").trim();
+        if (!traces.isEmpty()) s.append("\n\nSpurenhinweis: ").append(traces);
+        s.append("\n\n(KI-Einschätzung vom Vegan-Scanner, im Zweifel Verpackung prüfen.)");
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, s.toString());
+        startActivity(Intent.createChooser(i, "Ergebnis teilen"));
+    }
+
+    private static void appendList(StringBuilder s, String title, JSONArray list) {
+        if (list == null || list.length() == 0) return;
+        s.append("\n\n").append(title).append(":");
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null) continue;
+            s.append("\n• ").append(item.optString("zutat"));
+            String g = item.optString("grund", "").trim();
+            if (!g.isEmpty()) s.append(" – ").append(g);
+        }
     }
 
     private void addIngredients(String title, JSONArray list, int accent) {
@@ -392,7 +803,142 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    // ------------------------------------------------------------------ Einstellungen
+    private ImageView thumbView(Bitmap b, int heightDp) {
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(b);
+        iv.setAdjustViewBounds(true);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(heightDp));
+        lp.rightMargin = dp(8);
+        iv.setLayoutParams(lp);
+        return iv;
+    }
+
+    // ================================================================== Verlauf
+
+    private ScrollView buildHistory() {
+        LinearLayout col = column();
+        int pad = dp(16);
+        col.setPadding(pad, pad, pad, pad);
+        TextView back = text("← Zurück", 17, true);
+        back.setTextColor(LINK);
+        back.setPadding(0, dp(4), 0, dp(12));
+        back.setOnClickListener(v -> showMain());
+        col.addView(back);
+        col.addView(text("Verlauf", 24, true));
+        TextView how = text("Antippen: Ergebnis ansehen · lange drücken: löschen", 12, false);
+        how.setTextColor(MUTED);
+        how.setPadding(0, dp(4), 0, dp(8));
+        col.addView(how);
+        historyList = column();
+        col.addView(historyList, matchWrap());
+        Button clear = smallButton("Verlauf löschen");
+        clear.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("Den ganzen Verlauf löschen?")
+                .setPositiveButton("Löschen", (d, w) -> {
+                    History.clear(this);
+                    refreshHistory();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show());
+        LinearLayout.LayoutParams clp = matchWrap();
+        clp.topMargin = dp(20);
+        col.addView(clear, clp);
+        return scroll(col);
+    }
+
+    private void showHistory() {
+        refreshHistory();
+        mainView.setVisibility(View.GONE);
+        settingsView.setVisibility(View.GONE);
+        historyView.setVisibility(View.VISIBLE);
+        historyView.scrollTo(0, 0);
+    }
+
+    private void refreshHistory() {
+        historyList.removeAllViews();
+        List<History.Entry> list = History.load(this);
+        if (list.isEmpty()) {
+            TextView none = text("Noch keine Scans.", 15, false);
+            none.setTextColor(SOFT);
+            none.setPadding(0, dp(12), 0, 0);
+            historyList.addView(none);
+            return;
+        }
+        for (History.Entry e : list) historyList.addView(historyRow(e), rowParams());
+    }
+
+    private LinearLayout.LayoutParams rowParams() {
+        LinearLayout.LayoutParams lp = matchWrap();
+        lp.topMargin = dp(8);
+        return lp;
+    }
+
+    private View historyRow(History.Entry e) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(rounded(CARD, 12));
+        row.setPadding(dp(10), dp(10), dp(12), dp(10));
+
+        int color;
+        String label;
+        switch (e.verdict()) {
+            case "vegan": color = GREEN; label = "Vegan"; break;
+            case "nicht_vegan": color = RED; label = "Nicht vegan"; break;
+            default: color = YELLOW; label = "Unklar"; break;
+        }
+        View stripe = new View(this);
+        stripe.setBackground(rounded(color, 3));
+        row.addView(stripe, new LinearLayout.LayoutParams(dp(6), dp(48)));
+
+        Bitmap thumb = e.thumbs > 0 ? History.thumb(this, e.id, 0) : null;
+        if (thumb != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(thumb);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(48), dp(48));
+            ilp.leftMargin = dp(10);
+            row.addView(iv, ilp);
+        }
+
+        LinearLayout texts = column();
+        texts.setPadding(dp(12), 0, 0, 0);
+        TextView name = text(e.product.isEmpty() ? "Unbekanntes Produkt" : e.product, 15, true);
+        name.setMaxLines(2);
+        texts.addView(name);
+        TextView sub = text(label + " · " + date(e.id)
+                + (History.SOURCE_OFF.equals(e.source) ? " · Open Food Facts" : ""), 13, false);
+        sub.setTextColor(color == YELLOW ? YELLOW : SOFT);
+        texts.addView(sub);
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.setOnClickListener(v -> showResult(e, loadThumbs(e), "Aus deinem Verlauf vom " + date(e.id)));
+        row.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setMessage("Diesen Eintrag löschen?")
+                    .setPositiveButton("Löschen", (d, w) -> {
+                        History.delete(this, e.id);
+                        refreshHistory();
+                    })
+                    .setNegativeButton("Abbrechen", null)
+                    .show();
+            return true;
+        });
+        return row;
+    }
+
+    private List<Bitmap> loadThumbs(History.Entry e) {
+        List<Bitmap> list = new ArrayList<>();
+        for (int i = 0; i < e.thumbs; i++) {
+            Bitmap b = History.thumb(this, e.id, i);
+            if (b != null) list.add(b);
+        }
+        return list;
+    }
+
+    // ================================================================== Einstellungen
 
     private ScrollView buildSettings() {
         LinearLayout col = column();
@@ -402,7 +948,7 @@ public class MainActivity extends Activity {
         TextView back = text("← Zurück", 17, true);
         back.setTextColor(LINK);
         back.setPadding(0, dp(4), 0, dp(12));
-        back.setOnClickListener(v -> showSettings(false, null));
+        back.setOnClickListener(v -> showMain());
         col.addView(back);
 
         col.addView(text("Einstellungen", 24, true));
@@ -413,10 +959,8 @@ public class MainActivity extends Activity {
         settingsHint.setVisibility(View.GONE);
         col.addView(settingsHint);
 
-        TextView keyTitle = text("Anthropic-API-Schlüssel", 17, true);
-        keyTitle.setTextColor(GREEN);
-        keyTitle.setPadding(0, dp(18), 0, dp(6));
-        col.addView(keyTitle);
+        // --- API-Schlüssel
+        col.addView(sectionTitle("Anthropic-API-Schlüssel", GREEN));
 
         keyInput = new EditText(this);
         keyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -444,10 +988,9 @@ public class MainActivity extends Activity {
         keyStatus.setTextColor(SOFT);
         keyStatus.setPadding(0, dp(4), 0, 0);
         col.addView(keyStatus);
-        refreshKeyStatus();
 
         TextView how = text("Einen Schlüssel bekommst du unter console.anthropic.com → API Keys "
-                + "(„Create Key“). Er wird nur auf diesem Handy gespeichert. Jeder Scan ist ein "
+                + "(„Create Key“). Er wird nur auf diesem Handy gespeichert. Jeder Foto-Scan ist ein "
                 + "bezahlter API-Aufruf über dein Anthropic-Konto.", 13, false);
         how.setTextColor(MUTED);
         how.setPadding(0, dp(10), 0, 0);
@@ -459,10 +1002,35 @@ public class MainActivity extends Activity {
         open.setOnClickListener(v -> openUrl("https://console.anthropic.com/settings/keys"));
         col.addView(open);
 
-        TextView upTitle = text("App-Update", 17, true);
-        upTitle.setTextColor(WARN);
-        upTitle.setPadding(0, dp(28), 0, 0);
-        col.addView(upTitle);
+        // --- Modell
+        col.addView(sectionTitle("Genauigkeit und Kosten", GREEN));
+        modelGroup = new RadioGroup(this);
+        addModelOption(VeganCheck.MODEL_OPUS, "Gründlich – Claude Opus 5.5",
+                "Beste Erkennung, auch bei schwierigen Fotos und seltenen Zutaten.");
+        addModelOption(VeganCheck.MODEL_SONNET, "Ausgewogen – Claude Sonnet 5.5",
+                "Etwa halb so teuer, meist genauso gut.");
+        addModelOption(VeganCheck.MODEL_HAIKU, "Sparmodus – Claude Haiku 5.5",
+                "Etwa 1/40 der Kosten. Bei unscharfen Fotos und kniffligen Zutaten etwas ungenauer.");
+        modelGroup.setOnCheckedChangeListener((g, id) -> {
+            View v = g.findViewById(id);
+            if (v != null && v.getTag() != null) {
+                prefs().edit().putString(KEY_MODEL, (String) v.getTag()).apply();
+            }
+        });
+        col.addView(modelGroup, matchWrap());
+
+        costStatus = text("", 14, false);
+        costStatus.setTextColor(SOFT);
+        costStatus.setPadding(0, dp(10), 0, 0);
+        col.addView(costStatus);
+        TextView costHow = text("Kosten werden aus dem gemeldeten Verbrauch geschätzt (US-$). "
+                + "Maßgeblich ist die Abrechnung in der Anthropic-Console.", 12, false);
+        costHow.setTextColor(MUTED);
+        costHow.setPadding(0, dp(4), 0, 0);
+        col.addView(costHow);
+
+        // --- Update
+        col.addView(sectionTitle("App-Update", WARN));
 
         TextView version = text("Installiert: " + BuildConfigInfo.versionName(this), 14, false);
         version.setPadding(0, dp(6), 0, 0);
@@ -482,16 +1050,41 @@ public class MainActivity extends Activity {
         return scroll(col);
     }
 
-    private void showSettings(boolean show, String hint) {
-        settingsView.setVisibility(show ? View.VISIBLE : View.GONE);
-        mainView.setVisibility(show ? View.GONE : View.VISIBLE);
-        if (show) {
-            settingsHint.setText(hint == null ? "" : hint);
-            settingsHint.setVisibility(hint == null ? View.GONE : View.VISIBLE);
-            keyInput.setText("");
-            refreshKeyStatus();
-            settingsView.scrollTo(0, 0);
+    private TextView sectionTitle(String s, int color) {
+        TextView t = text(s, 17, true);
+        t.setTextColor(color);
+        t.setPadding(0, dp(26), 0, dp(6));
+        return t;
+    }
+
+    private void addModelOption(String model, String title, String desc) {
+        RadioButton rb = new RadioButton(this);
+        rb.setId(View.generateViewId());
+        rb.setTag(model);
+        rb.setText(title + "\n" + desc);
+        rb.setTextColor(Color.WHITE);
+        rb.setTextSize(14);
+        rb.setPadding(dp(6), dp(8), 0, dp(8));
+        modelGroup.addView(rb);
+    }
+
+    private void showSettings(String hint) {
+        mainView.setVisibility(View.GONE);
+        historyView.setVisibility(View.GONE);
+        settingsView.setVisibility(View.VISIBLE);
+        settingsHint.setText(hint == null ? "" : hint);
+        settingsHint.setVisibility(hint == null ? View.GONE : View.VISIBLE);
+        keyInput.setText("");
+        refreshKeyStatus();
+        String model = model();
+        for (int i = 0; i < modelGroup.getChildCount(); i++) {
+            View v = modelGroup.getChildAt(i);
+            if (model.equals(v.getTag())) modelGroup.check(v.getId());
         }
+        double[] cost = History.monthCost(this);
+        costStatus.setText("Diesen Monat: ca. " + History.formatUsd(cost[0])
+                + " für " + (int) cost[1] + (cost[1] == 1 ? " Claude-Aufruf" : " Claude-Aufrufe"));
+        settingsView.scrollTo(0, 0);
     }
 
     private void saveKey(String key) {
@@ -519,11 +1112,23 @@ public class MainActivity extends Activity {
         return prefs().getString(KEY_API, "");
     }
 
+    private String model() {
+        return prefs().getString(KEY_MODEL, VeganCheck.MODEL_OPUS);
+    }
+
+    private static String modelName(String id) {
+        if (id == null || id.isEmpty()) return "";
+        if (id.startsWith("claude-opus-5-5")) return "Opus 5.5";
+        if (id.startsWith("claude-sonnet-5-5")) return "Sonnet 5.5";
+        if (id.startsWith("claude-haiku-5-5")) return "Haiku 5.5";
+        return id;
+    }
+
     private SharedPreferences prefs() {
         return getSharedPreferences("settings", MODE_PRIVATE);
     }
 
-    // ------------------------------------------------------------------ Update
+    // ================================================================== Update
 
     private void checkForUpdate() {
         updateBusy = true;
@@ -621,7 +1226,7 @@ public class MainActivity extends Activity {
         updateButton.setEnabled(buttonEnabled);
     }
 
-    // ------------------------------------------------------------------ Hilfen
+    // ================================================================== Hilfen
 
     private void openUrl(String url) {
         try {
@@ -629,6 +1234,19 @@ public class MainActivity extends Activity {
         } catch (ActivityNotFoundException e) {
             showMessage("Kein Browser gefunden: " + url);
         }
+    }
+
+    private static String date(long millis) {
+        return new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(new Date(millis));
+    }
+
+    private Button smallButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(SOFT);
+        b.setBackground(rounded(CARD, 10));
+        return b;
     }
 
     private LinearLayout column() {
