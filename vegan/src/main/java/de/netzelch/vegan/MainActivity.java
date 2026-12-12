@@ -77,7 +77,8 @@ public class MainActivity extends Activity {
     private ScrollView mainView, historyView, settingsView;
     private Button scanButton, barcodeButton, galleryButton;
     private LinearLayout trayBox, trayThumbs;
-    private TextView trayTitle;
+    private TextView trayTitle, trayInfo;
+    private LinearLayout trayActions;
     private Button trayCheck, trayAdd;
     private LinearLayout progressBox;
     private TextView progressText;
@@ -100,6 +101,9 @@ public class MainActivity extends Activity {
     private String pendingBarcode = "";
     private String pendingProduct = "";
     private History.Entry shownEntry;
+    /** Fotos liegen verdeckt in der Ablage, weil der Strichcode schon ein Ergebnis lieferte. */
+    private boolean trayParked;
+    private long parkedEntryId;
     private boolean busy;
     private boolean updateBusy;
     private int latestVersion = -1;
@@ -197,7 +201,8 @@ public class MainActivity extends Activity {
         rowLp.topMargin = dp(10);
         col.addView(row, rowLp);
 
-        TextView free = text("Strichcode: kostenlos über die Datenbank Open Food Facts", 12, false);
+        TextView free = text("Ist auf dem Foto ein Strichcode, schaut die App zuerst kostenlos in "
+                + "deinem Verlauf und bei Open Food Facts nach.", 12, false);
         free.setTextColor(MUTED);
         free.setGravity(Gravity.CENTER);
         free.setPadding(0, dp(6), 0, 0);
@@ -209,6 +214,13 @@ public class MainActivity extends Activity {
         trayBox.setPadding(dp(14), dp(12), dp(14), dp(14));
         trayTitle = text("", 16, true);
         trayBox.addView(trayTitle);
+        trayInfo = text("", 14, false);
+        trayInfo.setTextColor(WARN);
+        trayInfo.setPadding(0, dp(6), 0, 0);
+        trayInfo.setVisibility(View.GONE);
+        trayBox.addView(trayInfo);
+        trayActions = column();
+        trayBox.addView(trayActions, matchWrap());
         HorizontalScrollView hs = new HorizontalScrollView(this);
         trayThumbs = new LinearLayout(this);
         trayThumbs.setOrientation(LinearLayout.HORIZONTAL);
@@ -293,12 +305,9 @@ public class MainActivity extends Activity {
 
     private void takeIngredientPhoto() {
         if (busy) return;
+        unparkTray();
         if (tray.size() >= MAX_PHOTOS) {
             showMessage("Mehr als " + MAX_PHOTOS + " Fotos pro Produkt gehen nicht. Bitte jetzt prüfen.");
-            return;
-        }
-        if (apiKey().isEmpty()) {
-            showSettings("Bitte zuerst deinen Anthropic-API-Schlüssel eintragen.");
             return;
         }
         launchCamera(REQ_CAMERA);
@@ -325,10 +334,7 @@ public class MainActivity extends Activity {
 
     private void pickFromGallery() {
         if (busy) return;
-        if (apiKey().isEmpty()) {
-            showSettings("Bitte zuerst deinen Anthropic-API-Schlüssel eintragen.");
-            return;
-        }
+        unparkTray();
         int free = MAX_PHOTOS - tray.size();
         if (free <= 0) {
             showMessage("Mehr als " + MAX_PHOTOS + " Fotos pro Produkt gehen nicht. Bitte jetzt prüfen.");
@@ -378,8 +384,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Fotos aufbereiten und in die Ablage legen. Ein Strichcode darauf wird gemerkt. */
+    /**
+     * Fotos aufbereiten und in die Ablage legen. Ist auf einem Foto ein Strichcode, wird zuerst
+     * im Verlauf und bei Open Food Facts nachgesehen. Gibt es dort ein klares Ergebnis, wird es
+     * ohne Claude-Aufruf gezeigt; sonst bleiben die Fotos zum Prüfen in der Ablage.
+     */
     private void addToTray(List<Uri> uris) {
+        boolean firstPhotos = tray.isEmpty();
         setBusy(true, "Foto wird vorbereitet …");
         new Thread(() -> {
             List<ImageUtil.Prepared> added = new ArrayList<>();
@@ -394,7 +405,23 @@ public class MainActivity extends Activity {
                     // Unlesbares Bild überspringen
                 }
             }
+            if (code == null && !added.isEmpty()) {
+                // Kleiner Strichcode im Bild: in höherer Auflösung noch einmal suchen.
+                runOnUiThread(() -> progressText.setText("Suche Strichcode …"));
+                try {
+                    Bitmap big = ImageUtil.decodeLarge(getContentResolver(), uris.get(0), 2560);
+                    code = BarcodeUtil.decode(big);
+                    big.recycle();
+                } catch (Exception | OutOfMemoryError ignored) {
+                    // dann eben ohne Strichcode
+                }
+            }
+            Lookup look = null;
+            if (code != null && firstPhotos) {
+                look = lookupBarcode(code);
+            }
             String foundCode = code;
+            Lookup result = look;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 setBusy(false, null);
@@ -406,9 +433,103 @@ public class MainActivity extends Activity {
                 tray.addAll(added);
                 resultBox.setVisibility(View.GONE);
                 messageBox.setVisibility(View.GONE);
+                trayActions.removeAllViews();
+                trayInfo.setVisibility(View.GONE);
+
+                if (result != null && result.entry != null
+                        && !"unklar".equals(result.entry.effectiveVerdict())) {
+                    // Klares Ergebnis über den Strichcode: kein Claude-Aufruf nötig.
+                    trayParked = true;
+                    parkedEntryId = result.entry.id;
+                    trayBox.setVisibility(View.GONE);
+                    List<Bitmap> photos = new ArrayList<>();
+                    for (ImageUtil.Prepared p : tray) photos.add(p.preview);
+                    String note = result.fromHistory
+                            ? "Strichcode erkannt – aus deinem Verlauf vom " + date(result.entry.id)
+                            : "Strichcode erkannt – Ergebnis ohne Claude-Aufruf";
+                    showResult(result.entry, photos, note);
+                    return;
+                }
+                if (result != null) {
+                    pendingProduct = result.product != null && result.product.found ? result.product.name : "";
+                    trayInfo.setText("Strichcode " + result.barcode + " erkannt. " + unclearText(result)
+                            + " Darum lohnt sich hier die Prüfung der Zutaten.");
+                    trayInfo.setVisibility(View.VISIBLE);
+                    addTextCheckAction(result, trayActions);
+                }
                 refreshTray();
             });
         }).start();
+    }
+
+    /** Ergebnis einer Strichcode-Suche. */
+    private static final class Lookup {
+        String barcode;
+        /** Gespeichertes Ergebnis (Verlauf oder neu aus Open Food Facts), sonst null. */
+        History.Entry entry;
+        boolean fromHistory;
+        /** Antwort von Open Food Facts (auch ohne klares Ergebnis), null wenn nicht gefragt/offline. */
+        OpenFoodFacts.Product product;
+        boolean offline;
+    }
+
+    /** Sucht erst im Verlauf, dann bei Open Food Facts. Blockiert, nur im Hintergrund aufrufen. */
+    private Lookup lookupBarcode(String barcode) {
+        Lookup l = new Lookup();
+        l.barcode = barcode;
+        History.Entry known = History.findBarcode(this, barcode);
+        if (known != null) {
+            l.entry = known;
+            l.fromHistory = true;
+            return l;
+        }
+        runOnUiThread(() -> progressText.setText("Strichcode erkannt – suche in Open Food Facts …"));
+        try {
+            l.product = OpenFoodFacts.lookup(barcode,
+                    "VeganScanner/" + BuildConfigInfo.versionName(this) + " (private Android app)");
+        } catch (Exception e) {
+            l.offline = true;
+            return l;
+        }
+        if (l.product.result != null) {
+            History.Entry entry = new History.Entry();
+            entry.id = System.currentTimeMillis();
+            entry.source = History.SOURCE_OFF;
+            entry.barcode = barcode;
+            entry.product = l.product.name;
+            entry.result = l.product.result;
+            History.add(this, entry, new ArrayList<>());
+            l.entry = entry;
+        }
+        return l;
+    }
+
+    private static String unclearText(Lookup l) {
+        if (l.entry != null) return "Auch im Verlauf ist das Produkt als unklar vermerkt.";
+        if (l.offline) return "Open Food Facts ist gerade nicht erreichbar.";
+        if (l.product != null && l.product.found) {
+            return "„" + l.product.name + "“: " + l.product.unclearReason;
+        }
+        return "Das Produkt ist nicht in Open Food Facts.";
+    }
+
+    /** Knopf „Zutatentext von Claude prüfen lassen“, wenn die Datenbank einen Zutatentext hat. */
+    private void addTextCheckAction(Lookup l, LinearLayout target) {
+        if (l.product == null || !l.product.found || l.product.ingredientsText.isEmpty()) return;
+        String ingredients = l.product.ingredientsText;
+        Button b = action("Nur Zutatentext aus der Datenbank prüfen (günstiger)",
+                () -> runClaude(new ArrayList<>(), ingredients, new ArrayList<>(), History.SOURCE_TEXT));
+        LinearLayout.LayoutParams lp = matchWrap();
+        lp.topMargin = dp(8);
+        target.addView(b, lp);
+    }
+
+    /** Verdeckt abgelegte Fotos verwerfen, bevor ein neues Produkt fotografiert wird. */
+    private void unparkTray() {
+        if (trayParked) {
+            trayParked = false;
+            clearTray();
+        }
     }
 
     private void refreshTray() {
@@ -427,6 +548,8 @@ public class MainActivity extends Activity {
     private void clearTray() {
         for (ImageUtil.Prepared p : tray) p.preview.recycle();
         tray.clear();
+        trayInfo.setVisibility(View.GONE);
+        trayActions.removeAllViews();
         pendingBarcode = "";
         pendingProduct = "";
         refreshTray();
@@ -522,70 +645,29 @@ public class MainActivity extends Activity {
                 });
                 return;
             }
-            String barcode = code;
-
-            // 1. Schon einmal gescannt? Dann kostenlos aus dem Verlauf.
-            History.Entry known = History.findBarcode(this, barcode);
-            if (known != null) {
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    setBusy(false, null);
-                    showResult(known, loadThumbs(known), "Aus deinem Verlauf vom " + date(known.id));
-                });
-                return;
-            }
-
-            // 2. Open Food Facts fragen.
-            runOnUiThread(() -> progressText.setText("Suche in Open Food Facts …"));
-            OpenFoodFacts.Product product;
-            try {
-                product = OpenFoodFacts.lookup(barcode,
-                        "VeganScanner/" + BuildConfigInfo.versionName(this) + " (private Android app)");
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    setBusy(false, null);
-                    pendingBarcode = barcode;
-                    showMessage("Open Food Facts ist gerade nicht erreichbar (Strichcode " + barcode
-                                    + "). Du kannst stattdessen die Zutatenliste fotografieren.",
-                            action("Zutatenliste fotografieren", this::takeIngredientPhoto));
-                });
-                return;
-            }
-
-            History.Entry entry = null;
-            if (product.result != null) {
-                entry = new History.Entry();
-                entry.id = System.currentTimeMillis();
-                entry.source = History.SOURCE_OFF;
-                entry.barcode = barcode;
-                entry.product = product.name;
-                entry.result = product.result;
-                History.add(this, entry, new ArrayList<>());
-            }
-            History.Entry done = entry;
+            Lookup l = lookupBarcode(code);
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 setBusy(false, null);
-                if (done != null) {
-                    showResult(done, new ArrayList<>(), null);
+                if (l.entry != null) {
+                    showResult(l.entry, loadThumbs(l.entry),
+                            l.fromHistory ? "Aus deinem Verlauf vom " + date(l.entry.id) : null);
                     return;
                 }
                 // Kein sicheres Ergebnis: Strichcode für den nächsten Claude-Scan merken.
-                pendingBarcode = barcode;
-                pendingProduct = product.found ? product.name : "";
-                String head = product.found
-                        ? "„" + product.name + "“: " + product.unclearReason
-                        : "Das Produkt (Strichcode " + barcode + ") ist nicht in Open Food Facts.";
+                pendingBarcode = l.barcode;
+                pendingProduct = l.product != null && l.product.found ? l.product.name : "";
                 List<View> actions = new ArrayList<>();
-                if (product.found && !product.ingredientsText.isEmpty()) {
-                    String ingredients = product.ingredientsText;
-                    actions.add(action("Zutatentext von Claude prüfen lassen",
-                            () -> runClaude(new ArrayList<>(), ingredients, new ArrayList<>(),
-                                    History.SOURCE_TEXT)));
+                LinearLayout holder = column();
+                addTextCheckAction(l, holder);
+                while (holder.getChildCount() > 0) {
+                    View v = holder.getChildAt(0);
+                    holder.removeViewAt(0);
+                    actions.add(v);
                 }
                 actions.add(action("Zutatenliste fotografieren", this::takeIngredientPhoto));
-                showMessage(head + "\n\nDas Ergebnis wird mit dem Strichcode gespeichert, "
+                showMessage("Strichcode " + l.barcode + ": " + unclearText(l)
+                        + "\n\nDas Ergebnis wird mit dem Strichcode gespeichert, "
                         + "beim nächsten Scan ist es dann sofort da.", actions.toArray(new View[0]));
             });
         }).start();
@@ -702,6 +784,20 @@ public class MainActivity extends Activity {
         meta.setTextColor(MUTED);
         meta.setPadding(dp(4), dp(12), dp(4), 0);
         resultBox.addView(meta, matchWrap());
+
+        if (trayParked && e.id == parkedEntryId && !tray.isEmpty()) {
+            Button claude = smallButton("Trotzdem Zutaten von Claude prüfen");
+            claude.setOnClickListener(v -> {
+                trayParked = false;
+                resultBox.setVisibility(View.GONE);
+                trayInfo.setText("Die Fotos werden zusammen mit dem Strichcode gespeichert.");
+                trayInfo.setVisibility(View.VISIBLE);
+                refreshTray();
+            });
+            LinearLayout.LayoutParams clp = matchWrap();
+            clp.topMargin = dp(10);
+            resultBox.addView(claude, clp);
+        }
 
         Button share = smallButton("Ergebnis teilen");
         share.setOnClickListener(v -> share(e));

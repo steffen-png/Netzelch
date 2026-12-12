@@ -87,6 +87,29 @@ final class ImageUtil {
         return new Prepared(out.toByteArray(), bmp);
     }
 
+    /**
+     * Bild in höherer Auflösung (lange Kante höchstens etwa maxEdge) und sparsamem Farbformat,
+     * um kleine Strichcodes zu finden. Ohne Drehung, die Strichcode-Suche dreht selbst.
+     */
+    static Bitmap decodeLarge(ContentResolver resolver, Uri uri, int maxEdge) throws IOException {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = open(resolver, uri)) {
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        int sample = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / sample > maxEdge) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        Bitmap bmp;
+        try (InputStream in = open(resolver, uri)) {
+            bmp = BitmapFactory.decodeStream(in, null, opts);
+        }
+        if (bmp == null) throw new IOException("Das Bild konnte nicht gelesen werden.");
+        return bmp;
+    }
+
     private static InputStream open(ContentResolver resolver, Uri uri) throws IOException {
         InputStream in = resolver.openInputStream(uri);
         if (in == null) throw new IOException("Das Bild konnte nicht geöffnet werden.");
