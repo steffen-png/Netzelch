@@ -43,16 +43,41 @@ final class History {
         String product = "";
         JSONObject result;
         int thumbs;
+        /** Zeitpunkt der Hersteller-Anfrage (0 = keine). */
+        long inquiryAt;
+        /**
+         * Ausgewertete Hersteller-Antwort oder null:
+         * {urteil, zusammenfassung, details[], at, text, model, cost}.
+         */
+        JSONObject reply;
 
+        /** Urteil aus dem Scan. */
         String verdict() {
             return result == null ? "unklar" : result.optString("verdict", "unklar");
+        }
+
+        /** Hersteller-Antwort mit klarem Urteil, sonst null. */
+        String replyVerdict() {
+            if (reply == null) return null;
+            String v = reply.optString("urteil", "unklar");
+            return "unklar".equals(v) ? null : v;
+        }
+
+        /** Bestes bekanntes Urteil: Hersteller-Antwort vor Scan. */
+        String effectiveVerdict() {
+            String r = replyVerdict();
+            return r != null ? r : verdict();
+        }
+
+        boolean inquiryOpen() {
+            return inquiryAt > 0 && reply == null;
         }
 
         JSONObject toJson() throws JSONException {
             return new JSONObject()
                     .put("id", id).put("source", source).put("model", model).put("cost", cost)
                     .put("barcode", barcode).put("product", product).put("result", result)
-                    .put("thumbs", thumbs);
+                    .put("thumbs", thumbs).put("inquiryAt", inquiryAt).put("reply", reply);
         }
 
         static Entry fromJson(JSONObject o) {
@@ -65,6 +90,8 @@ final class History {
             e.product = o.optString("product", "");
             e.result = o.optJSONObject("result");
             e.thumbs = o.optInt("thumbs", 0);
+            e.inquiryAt = o.optLong("inquiryAt", 0);
+            e.reply = o.optJSONObject("reply");
             return e;
         }
     }
@@ -101,6 +128,18 @@ final class History {
             deleteThumbs(c, list.remove(list.size() - 1));
         }
         save(c, list);
+    }
+
+    /** Ersetzt einen vorhandenen Eintrag (gleiche id), z. B. nach Anfrage oder Antwort. */
+    static synchronized void update(Context c, Entry e) {
+        List<Entry> list = load(c);
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id == e.id) {
+                list.set(i, e);
+                save(c, list);
+                return;
+            }
+        }
     }
 
     static synchronized void delete(Context c, long id) {

@@ -21,6 +21,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Antwort-Mails des Herstellers an die App teilen -->
+            <intent-filter android:label="Hersteller-Antwort auswerten">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Gibt der Kamera-App eine Datei, in die sie das Foto in voller Auflösung schreibt. -->

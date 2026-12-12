@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
@@ -117,6 +118,7 @@ public class MainActivity extends Activity {
         showMain();
         setContentView(root);
         checkForUpdate();
+        handleShare(getIntent());
     }
 
     @Override
@@ -124,6 +126,8 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         if (Updater.ACTION_INSTALL_STATUS.equals(intent.getAction())) {
             handleInstallStatus(intent);
+        } else {
+            handleShare(intent);
         }
     }
 
@@ -635,11 +639,12 @@ public class MainActivity extends Activity {
         int color;
         String label;
         int fg = Color.WHITE;
-        switch (e.verdict()) {
+        switch (e.effectiveVerdict()) {
             case "vegan": color = GREEN; label = "✓ Vegan"; break;
             case "nicht_vegan": color = RED; label = "✗ Nicht vegan"; break;
             default: color = YELLOW; label = "? Unklar"; fg = DARK; break;
         }
+        boolean byManufacturer = e.replyVerdict() != null;
 
         LinearLayout card = column();
         card.setBackground(rounded(color, 16));
@@ -660,7 +665,14 @@ public class MainActivity extends Activity {
             w.setPadding(0, dp(8), 0, 0);
             card.addView(w);
         }
+        if (byManufacturer) {
+            TextView by = text("laut Hersteller", 15, true);
+            by.setTextColor(fg);
+            card.addView(by);
+        }
         resultBox.addView(card, matchWrap());
+
+        addReplySection(e);
 
         addIngredients("Kritische Zutaten", o.optJSONArray("kritische_zutaten"), RED);
         addIngredients("Unsichere Zutaten", o.optJSONArray("unsichere_zutaten"), YELLOW);
@@ -702,6 +714,22 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams alp = matchWrap();
         alp.topMargin = dp(8);
         resultBox.addView(ask, alp);
+
+        if (e.inquiryAt > 0) {
+            Button paste = smallButton(e.reply == null ? "Hersteller-Antwort einfügen"
+                    : "Neue Hersteller-Antwort einfügen");
+            paste.setOnClickListener(v -> {
+                String clip = clipboardText();
+                if (clip.isEmpty()) {
+                    showReplyHelp();
+                } else {
+                    evaluateReply(e, clip);
+                }
+            });
+            LinearLayout.LayoutParams plp = matchWrap();
+            plp.topMargin = dp(8);
+            resultBox.addView(paste, plp);
+        }
 
         if (!photos.isEmpty()) {
             HorizontalScrollView hs = new HorizontalScrollView(this);
@@ -749,12 +777,16 @@ public class MainActivity extends Activity {
         JSONObject o = e.result;
         StringBuilder s = new StringBuilder();
         if (!e.product.isEmpty()) s.append(e.product).append(": ");
-        switch (e.verdict()) {
+        switch (e.effectiveVerdict()) {
             case "vegan": s.append("VEGAN ✓"); break;
             case "nicht_vegan": s.append("NICHT VEGAN ✗"); break;
             default: s.append("UNKLAR ?"); break;
         }
         s.append("\n\n").append(o.optString("erklaerung", "").trim());
+        if (e.reply != null) {
+            s.append("\n\nAntwort des Herstellers (").append(date(e.reply.optLong("at"))).append("): ")
+                    .append(e.reply.optString("zusammenfassung", "").trim());
+        }
         appendList(s, "Kritische Zutaten", o.optJSONArray("kritische_zutaten"));
         appendList(s, "Unsichere Zutaten", o.optJSONArray("unsichere_zutaten"));
         String traces = o.optString("spurenhinweis", "").trim();
@@ -794,6 +826,9 @@ public class MainActivity extends Activity {
                 + "&body=" + Uri.encode(Inquiry.body(e, prefs().getString(KEY_SENDER, "")));
         try {
             startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse(uri)));
+            // Anfrage merken, damit die Antwort später zugeordnet werden kann.
+            e.inquiryAt = System.currentTimeMillis();
+            new Thread(() -> History.update(this, e)).start();
         } catch (ActivityNotFoundException ex) {
             showMessage("Kein E-Mail-Programm gefunden. Bitte eine Mail-App installieren "
                     + "oder das Ergebnis über „Ergebnis teilen“ verschicken.");
@@ -858,6 +893,222 @@ public class MainActivity extends Activity {
         return iv;
     }
 
+    // ================================================================== Hersteller-Antworten
+
+    private void addReplySection(History.Entry e) {
+        if (e.reply == null) {
+            if (e.inquiryOpen()) {
+                TextView t = text("Anfrage an den Hersteller vom " + date(e.inquiryAt)
+                        + ". Kommt eine Antwort, den Mailtext markieren und an den Vegan-Scanner "
+                        + "teilen, oder kopieren und hier „Hersteller-Antwort einfügen“ tippen.", 13, false);
+                t.setTextColor(WARN);
+                t.setPadding(dp(4), dp(10), dp(4), 0);
+                resultBox.addView(t, matchWrap());
+            }
+            return;
+        }
+        JSONObject r = e.reply;
+        String v = r.optString("urteil", "unklar");
+        int accent = "vegan".equals(v) ? GREEN : "nicht_vegan".equals(v) ? RED : YELLOW;
+        String label = "vegan".equals(v) ? "bestätigt: vegan" : "nicht_vegan".equals(v)
+                ? "sagt: nicht vegan" : "Antwort lässt es offen";
+        LinearLayout box = addSection("Antwort des Herstellers – " + label, accent);
+        box.addView(body(r.optString("zusammenfassung", "").trim()));
+        JSONArray details = r.optJSONArray("details");
+        if (details != null) {
+            for (int i = 0; i < details.length(); i++) {
+                String d = details.optString(i, "").trim();
+                if (!d.isEmpty()) box.addView(body("• " + d));
+            }
+        }
+        TextView meta = text("Eingetragen am " + date(r.optLong("at")) + " · ausgewertet von Claude "
+                + modelName(r.optString("model")) + " · ca. " + History.formatUsd(r.optDouble("cost", 0)),
+                12, false);
+        meta.setTextColor(MUTED);
+        meta.setPadding(0, dp(8), 0, 0);
+        box.addView(meta);
+        String original = r.optString("text", "").trim();
+        if (!original.isEmpty()) {
+            TextView head = text("Original-Mail ▸", 14, true);
+            head.setTextColor(LINK);
+            head.setPadding(0, dp(8), 0, 0);
+            TextView content = body(original);
+            content.setTextIsSelectable(true);
+            content.setVisibility(View.GONE);
+            head.setOnClickListener(x -> {
+                boolean openNow = content.getVisibility() != View.VISIBLE;
+                content.setVisibility(openNow ? View.VISIBLE : View.GONE);
+                head.setText(openNow ? "Original-Mail ▾" : "Original-Mail ▸");
+            });
+            box.addView(head);
+            box.addView(content);
+        }
+    }
+
+    /** Text, der von einer anderen App (z. B. Mail) an den Vegan-Scanner geteilt wurde. */
+    private void handleShare(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        String type = intent.getType();
+        if (type == null || !type.startsWith("text/")) return;
+        CharSequence body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        String text = ((subject != null ? "Betreff: " + subject + "\n\n" : "")
+                + (body != null ? body : "")).trim();
+        // Nicht noch einmal auswerten, wenn die Activity neu erstellt wird.
+        intent.setAction(Intent.ACTION_MAIN);
+        if (text.isEmpty()) {
+            showMessage("Es kam kein Text an. Bitte den Text der Mail markieren und teilen, "
+                    + "oder kopieren und im Verlauf „Hersteller-Antwort einfügen“ tippen.");
+            return;
+        }
+        receiveReply(text);
+    }
+
+    private String clipboardText() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip()) return "";
+        ClipData clip = cm.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return "";
+        CharSequence t = clip.getItemAt(0).coerceToText(this);
+        return t == null ? "" : t.toString().trim();
+    }
+
+    private void showReplyHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle("Hersteller-Antwort übernehmen")
+                .setMessage("Die Zwischenablage ist leer.\n\n"
+                        + "1. Die Antwort-Mail in deiner Mail-App öffnen.\n"
+                        + "2. Den Text lange drücken und „Alles auswählen“ tippen.\n"
+                        + "3. „Teilen“ → „Vegan-Scanner“ wählen, oder „Kopieren“ und hier erneut "
+                        + "„Hersteller-Antwort einfügen“ tippen.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    /** Ordnet eine Hersteller-Antwort einem Produkt im Verlauf zu. */
+    private void receiveReply(String text) {
+        List<History.Entry> all = History.load(this);
+        if (all.isEmpty()) {
+            showMain();
+            showMessage("Im Verlauf ist noch kein Produkt, zu dem die Antwort gehören könnte.");
+            return;
+        }
+        // 1. Eindeutige Zuordnung über die EAN im Text
+        List<History.Entry> byEan = new ArrayList<>();
+        for (History.Entry e : all) {
+            if (!e.barcode.isEmpty() && text.contains(e.barcode) && !containsId(byEan, e.id)) byEan.add(e);
+        }
+        if (byEan.size() == 1) {
+            evaluateReply(byEan.get(0), text);
+            return;
+        }
+        // 2. Auswahl: passende zuerst, dann offene Anfragen, dann die neuesten
+        String lower = text.toLowerCase(Locale.GERMANY);
+        List<History.Entry> choices = new ArrayList<>(byEan);
+        for (History.Entry e : all) {
+            if (!containsId(choices, e.id) && nameMatches(e.product, lower)) choices.add(e);
+        }
+        for (History.Entry e : all) {
+            if (!containsId(choices, e.id) && e.inquiryOpen()) choices.add(e);
+        }
+        for (History.Entry e : all) {
+            if (choices.size() >= 30) break;
+            if (!containsId(choices, e.id)) choices.add(e);
+        }
+        String[] labels = new String[choices.size()];
+        for (int i = 0; i < choices.size(); i++) {
+            History.Entry e = choices.get(i);
+            String name = e.product.isEmpty() ? "Unbekanntes Produkt" : e.product;
+            String extra = e.inquiryOpen() ? " (Anfrage vom " + day(e.inquiryAt) + ")"
+                    : " (" + day(e.id) + ")";
+            labels[i] = name + extra;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Zu welchem Produkt gehört die Antwort?")
+                .setItems(labels, (d, which) -> evaluateReply(choices.get(which), text))
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private static boolean containsId(List<History.Entry> list, long id) {
+        for (History.Entry e : list) if (e.id == id) return true;
+        return false;
+    }
+
+    /** true, wenn ein markantes Wort (mind. 5 Buchstaben) des Produktnamens im Text vorkommt. */
+    private static boolean nameMatches(String product, String lowerText) {
+        if (product.isEmpty()) return false;
+        for (String w : product.toLowerCase(Locale.GERMANY).split("[^\\p{L}\\p{N}]+")) {
+            if (w.length() >= 5 && lowerText.contains(w)) return true;
+        }
+        return false;
+    }
+
+    /** Lässt Claude die Antwort auswerten und speichert sie beim Produkt. */
+    private void evaluateReply(History.Entry e, String text) {
+        String key = apiKey();
+        if (key.isEmpty()) {
+            showSettings("Zum Auswerten der Antwort wird dein API-Schlüssel gebraucht.");
+            return;
+        }
+        String mail = text.length() > 20000 ? text.substring(0, 20000) : text;
+        StringBuilder info = new StringBuilder();
+        info.append("Produkt: ").append(e.product.isEmpty() ? "unbekannt" : e.product);
+        if (!e.barcode.isEmpty()) info.append("\nEAN: ").append(e.barcode);
+        info.append("\nUrteil aus dem Scan: ").append(e.verdict());
+        appendList(info, "Unsichere Zutaten", e.result.optJSONArray("unsichere_zutaten"));
+        appendList(info, "Kritische Zutaten", e.result.optJSONArray("kritische_zutaten"));
+        String model = model();
+        showMain();
+        setBusy(true, "Claude liest die Antwort des Herstellers …");
+        new Thread(() -> {
+            VeganCheck.Result r = VeganCheck.analyzeReply(key, model, info.toString(), mail);
+            if (r.costUsd > 0) History.addCost(this, r.costUsd);
+            JSONObject parsed = null;
+            if (r.json != null) {
+                try {
+                    parsed = new JSONObject(r.json);
+                    parsed.put("at", System.currentTimeMillis());
+                    parsed.put("model", r.model);
+                    parsed.put("cost", r.costUsd);
+                    parsed.put("text", mail.length() > 6000 ? mail.substring(0, 6000) + " …" : mail);
+                } catch (JSONException ex) {
+                    parsed = null;
+                }
+            }
+            JSONObject reply = parsed;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                setBusy(false, null);
+                if (reply == null) {
+                    showMessage(r.error != null ? r.error
+                            : "Die Auswertung war nicht lesbar. Bitte erneut versuchen.");
+                    if (r.keyProblem) showSettings(r.error);
+                    return;
+                }
+                if (!reply.optBoolean("passt_zum_produkt", true)) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Anderes Produkt?")
+                            .setMessage("Die Mail scheint nicht zu „" + (e.product.isEmpty()
+                                    ? "diesem Produkt" : e.product) + "“ zu passen:\n\n"
+                                    + reply.optString("zusammenfassung") + "\n\nTrotzdem speichern?")
+                            .setPositiveButton("Speichern", (d, w) -> saveReply(e, reply))
+                            .setNegativeButton("Verwerfen", null)
+                            .show();
+                } else {
+                    saveReply(e, reply);
+                }
+            });
+        }).start();
+    }
+
+    private void saveReply(History.Entry e, JSONObject reply) {
+        e.reply = reply;
+        if (e.inquiryAt == 0) e.inquiryAt = reply.optLong("at");
+        new Thread(() -> History.update(this, e)).start();
+        showResult(e, loadThumbs(e), null);
+    }
+
     // ================================================================== Verlauf
 
     private ScrollView buildHistory() {
@@ -874,6 +1125,14 @@ public class MainActivity extends Activity {
         how.setTextColor(MUTED);
         how.setPadding(0, dp(4), 0, dp(8));
         col.addView(how);
+        Button pasteReply = smallButton("Hersteller-Antwort einfügen");
+        pasteReply.setOnClickListener(v -> {
+            String clip = clipboardText();
+            if (clip.isEmpty()) showReplyHelp(); else receiveReply(clip);
+        });
+        LinearLayout.LayoutParams prl = matchWrap();
+        prl.topMargin = dp(4);
+        col.addView(pasteReply, prl);
         historyList = column();
         col.addView(historyList, matchWrap());
         Button clear = smallButton("Verlauf löschen");
@@ -909,6 +1168,15 @@ public class MainActivity extends Activity {
             historyList.addView(none);
             return;
         }
+        int open = 0;
+        for (History.Entry e : list) if (e.inquiryOpen()) open++;
+        if (open > 0) {
+            TextView o = text(open == 1 ? "1 offene Hersteller-Anfrage"
+                    : open + " offene Hersteller-Anfragen", 14, true);
+            o.setTextColor(WARN);
+            o.setPadding(0, dp(10), 0, 0);
+            historyList.addView(o);
+        }
         for (History.Entry e : list) historyList.addView(historyRow(e), rowParams());
     }
 
@@ -927,7 +1195,7 @@ public class MainActivity extends Activity {
 
         int color;
         String label;
-        switch (e.verdict()) {
+        switch (e.effectiveVerdict()) {
             case "vegan": color = GREEN; label = "Vegan"; break;
             case "nicht_vegan": color = RED; label = "Nicht vegan"; break;
             default: color = YELLOW; label = "Unklar"; break;
@@ -951,7 +1219,11 @@ public class MainActivity extends Activity {
         TextView name = text(e.product.isEmpty() ? "Unbekanntes Produkt" : e.product, 15, true);
         name.setMaxLines(2);
         texts.addView(name);
-        TextView sub = text(label + " · " + date(e.id)
+        String status = "";
+        if (e.replyVerdict() != null) status = " (laut Hersteller)";
+        else if (e.reply != null) status = " · Hersteller hat geantwortet";
+        else if (e.inquiryOpen()) status = " · Anfrage offen seit " + day(e.inquiryAt);
+        TextView sub = text(label + status + " · " + date(e.id)
                 + (History.SOURCE_OFF.equals(e.source) ? " · Open Food Facts" : ""), 13, false);
         sub.setTextColor(color == YELLOW ? YELLOW : SOFT);
         texts.addView(sub);
@@ -1295,6 +1567,10 @@ public class MainActivity extends Activity {
         } catch (ActivityNotFoundException e) {
             showMessage("Kein Browser gefunden: " + url);
         }
+    }
+
+    private static String day(long millis) {
+        return new SimpleDateFormat("dd.MM.", Locale.GERMANY).format(new Date(millis));
     }
 
     private static String date(long millis) {
