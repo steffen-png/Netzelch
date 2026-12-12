@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -23,6 +24,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -120,6 +122,16 @@ public class MainActivity extends Activity {
         root.addView(historyView);
         root.addView(settingsView);
         showMain();
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Ab Android 15 zeichnet die App bis unter Status- und Navigationsleiste.
+            // Inhalt darum herum anordnen (auch um Kamera-Aussparung und Tastatur).
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
         setContentView(root);
         checkForUpdate();
         handleShare(getIntent());
