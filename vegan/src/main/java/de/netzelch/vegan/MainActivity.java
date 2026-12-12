@@ -16,7 +16,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -56,6 +58,7 @@ public class MainActivity extends Activity {
 
     private static final String KEY_API = "api_key";
     private static final String KEY_MODEL = "model";
+    private static final String KEY_SENDER = "sender_name";
     private static final String KEY_SELF_UPDATE_BLOCKED = "self_update_blocked";
 
     private static final int BG = Color.rgb(0x12, 0x14, 0x1A);
@@ -694,6 +697,12 @@ public class MainActivity extends Activity {
         slp.topMargin = dp(10);
         resultBox.addView(share, slp);
 
+        Button ask = smallButton("Beim Hersteller nachfragen (E-Mail)");
+        ask.setOnClickListener(v -> askManufacturer(e));
+        LinearLayout.LayoutParams alp = matchWrap();
+        alp.topMargin = dp(8);
+        resultBox.addView(ask, alp);
+
         if (!photos.isEmpty()) {
             HorizontalScrollView hs = new HorizontalScrollView(this);
             LinearLayout strip = new LinearLayout(this);
@@ -755,6 +764,40 @@ public class MainActivity extends Activity {
         i.setType("text/plain");
         i.putExtra(Intent.EXTRA_TEXT, s.toString());
         startActivity(Intent.createChooser(i, "Ergebnis teilen"));
+    }
+
+    /** Öffnet das Mail-Programm mit einer fertigen Anfrage an den Hersteller. */
+    private void askManufacturer(History.Entry e) {
+        String to = Inquiry.email(e.result);
+        if (!to.isEmpty()) {
+            composeMail(e, to);
+            return;
+        }
+        String who = Inquiry.manufacturer(e);
+        AlertDialog.Builder d = new AlertDialog.Builder(this)
+                .setTitle("Keine E-Mail-Adresse gefunden")
+                .setMessage("Auf der Packung steht keine E-Mail-Adresse des Herstellers. "
+                        + "Meist findest du sie auf seiner Website unter „Kontakt“ oder im Impressum. "
+                        + "Die Mail ist trotzdem fertig vorbereitet, du musst nur die Adresse eintragen.")
+                .setPositiveButton("Mail schreiben", (di, w) -> composeMail(e, ""))
+                .setNegativeButton("Abbrechen", null);
+        if (!who.isEmpty()) {
+            d.setNeutralButton("Adresse suchen", (di, w) -> openUrl(
+                    "https://www.google.com/search?q=" + Uri.encode(who + " Kontakt E-Mail")));
+        }
+        d.show();
+    }
+
+    private void composeMail(History.Entry e, String to) {
+        String uri = "mailto:" + Uri.encode(to)
+                + "?subject=" + Uri.encode(Inquiry.subject(e))
+                + "&body=" + Uri.encode(Inquiry.body(e, prefs().getString(KEY_SENDER, "")));
+        try {
+            startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse(uri)));
+        } catch (ActivityNotFoundException ex) {
+            showMessage("Kein E-Mail-Programm gefunden. Bitte eine Mail-App installieren "
+                    + "oder das Ergebnis über „Ergebnis teilen“ verschicken.");
+        }
     }
 
     private static void appendList(StringBuilder s, String title, JSONArray list) {
@@ -1001,6 +1044,24 @@ public class MainActivity extends Activity {
         open.setPadding(0, dp(10), 0, 0);
         open.setOnClickListener(v -> openUrl("https://console.anthropic.com/settings/keys"));
         col.addView(open);
+
+        // --- Name für Hersteller-Anfragen
+        col.addView(sectionTitle("Dein Name", GREEN));
+        EditText senderInput = new EditText(this);
+        senderInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        senderInput.setHint("Unterschrift für Hersteller-Anfragen (freiwillig)");
+        senderInput.setSingleLine(true);
+        senderInput.setTextColor(Color.WHITE);
+        senderInput.setHintTextColor(MUTED);
+        senderInput.setText(prefs().getString(KEY_SENDER, ""));
+        senderInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) {}
+            @Override public void afterTextChanged(Editable ed) {
+                prefs().edit().putString(KEY_SENDER, ed.toString().trim()).apply();
+            }
+        });
+        col.addView(senderInput, matchWrap());
 
         // --- Modell
         col.addView(sectionTitle("Genauigkeit und Kosten", GREEN));

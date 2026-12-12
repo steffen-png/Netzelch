@@ -97,6 +97,8 @@ final class OpenFoodFacts {
 
         JSONObject r = new JSONObject();
         r.put("produkt", p.name);
+        r.put("hersteller", brands);
+        r.put("hersteller_email", "");
         r.put("verdict", verdict);
         r.put("kritische_zutaten", critical);
         r.put("unsichere_zutaten", unsure);

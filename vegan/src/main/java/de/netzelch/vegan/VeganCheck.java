@@ -135,6 +135,9 @@ final class VeganCheck {
             "Zutatentext (aus einer Produktdatenbank), beurteile diesen Text.",
             "",
             "Felder: produkt = Produktname und Marke, falls auf dem Foto erkennbar, sonst leer.",
+            "hersteller = Hersteller bzw. Inverkehrbringer mit Anschrift, so wie auf der Packung angegeben",
+            "(oft klein gedruckt), sonst die Marke, sonst leer. hersteller_email = eine auf der Packung",
+            "gedruckte E-Mail-Adresse des Herstellers, sonst leer (nie eine Adresse erfinden oder raten).",
             "erkannter_text = die gelesene Zutatenliste möglichst wörtlich (leer, wenn keine zu",
             "sehen ist). erklaerung = 1 bis 3 kurze Sätze auf Deutsch, die das Urteil begründen.",
             "grund = kurze Begründung je Zutat (z. B. „aus Milch“, „kann aus Schweinefett stammen“).");
@@ -154,6 +157,8 @@ final class VeganCheck {
                 .putAdditionalProperty("type", JsonValue.from("object"))
                 .putAdditionalProperty("properties", JsonValue.from(Map.of(
                         "produkt", Map.of("type", "string"),
+                        "hersteller", Map.of("type", "string"),
+                        "hersteller_email", Map.of("type", "string"),
                         "verdict", Map.of("type", "string",
                                 "enum", List.of("vegan", "nicht_vegan", "unklar")),
                         "kritische_zutaten", Map.of("type", "array", "items", item),
@@ -162,7 +167,7 @@ final class VeganCheck {
                         "erkannter_text", Map.of("type", "string"),
                         "erklaerung", Map.of("type", "string"))))
                 .putAdditionalProperty("required", JsonValue.from(List.of(
-                        "produkt", "verdict", "kritische_zutaten", "unsichere_zutaten",
+                        "produkt", "hersteller", "hersteller_email", "verdict", "kritische_zutaten", "unsichere_zutaten",
                         "spurenhinweis", "erkannter_text", "erklaerung")))
                 .putAdditionalProperty("additionalProperties", JsonValue.from(false))
                 .build();

@@ -57,6 +57,7 @@ Zutatenliste eines Produkts fotografieren, die App fragt Claude (KI von Anthropi
 - „Strichcode scannen“ (kostenlos): Strichcode fotografieren. Die App schaut zuerst im eigenen Verlauf nach, dann in der freien Datenbank Open Food Facts. Weiß die Datenbank es nicht sicher, kann Claude den Zutatentext aus der Datenbank prüfen (günstig, ohne Foto) oder man fotografiert die Zutatenliste. Das Ergebnis wird mit dem Strichcode gespeichert und ist beim nächsten Scan sofort da.
 - Ergebnis als große Karte: grün „Vegan“, rot „Nicht vegan“, gelb „Unklar“, darunter kritische und unsichere Zutaten mit Grund, Spurenhinweis („Kann Spuren von Milch enthalten“ macht ein Produkt **nicht** unvegan), Erklärung, aufklappbarer erkannter Text, die Fotos, Quelle und ungefähre Kosten.
 - „Ergebnis teilen“ verschickt das Ergebnis als Text (z. B. per Messenger).
+- „Beim Hersteller nachfragen (E-Mail)“ öffnet dein Mail-Programm mit einer fertigen, höflichen Anfrage: Produkt, Strichcode und gezielte Fragen zu den unsicheren Zutaten. Die Adresse liest Claude von der Packung, falls sie draufsteht; sonst hilft „Adresse suchen“. Du prüfst die Mail und tippst selbst auf „Senden“. Der Text wird in der App erzeugt und kostet nichts. Deinen Namen für die Unterschrift kannst du in den Einstellungen eintragen.
 - „☰“ oben rechts: Verlauf aller Scans mit Foto, Urteil und Datum (bis 100 Einträge). Antippen öffnet das Ergebnis, lange drücken löscht.
 - „⚙“: Einstellungen mit API-Schlüssel, Modellwahl, Kosten des laufenden Monats, Version und Update-Knopf. Ein oranger Punkt zeigt ein Update an.
 
