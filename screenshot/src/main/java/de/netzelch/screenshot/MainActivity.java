@@ -121,6 +121,8 @@ public class MainActivity extends Activity {
 
         // Reiter „Bedienung“
         LinearLayout op = page();
+        op.addView(buildUpdateBanner());
+        op.addView(buildReminderBanner());
         op.addView(buildStatusCard());
         op.addView(buildGalleryCard());
         op.addView(buildHelpCard());
@@ -145,14 +147,18 @@ public class MainActivity extends Activity {
         showTab(prefs.getBoolean("tabSettings", !serviceEnabled()));
 
         prefs.registerOnSharedPreferenceChangeListener(driveListener);
+        AppUpdate.schedule(this);
+        askForNotifications();
         checkForUpdate();
         handleSetupLink(getIntent());
+        handleUpdateIntent(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleSetupLink(intent);
+        handleUpdateIntent(intent);
     }
 
     @Override
@@ -167,6 +173,7 @@ public class MainActivity extends Activity {
         refreshService();
         refreshTarget();
         refreshStatus();
+        refreshUpdateBanners();
         refreshCapture();
         refreshDrive();
         Uploader.schedule(this);
@@ -957,6 +964,88 @@ public class MainActivity extends Activity {
 
     // ----------------------------------------------------------------- Update
 
+    private LinearLayout updateBanner, reminderBanner;
+    private TextView updateBannerText;
+
+    /**
+     * Großer Update-Kasten oben im Reiter „Bedienung“, nur wenn eine neue Version da ist.
+     * Android lässt Apps aus unbekannter Quelle sich nicht selbst installieren, daher der Browser.
+     */
+    private View buildUpdateBanner() {
+        updateBanner = card("Update verfügbar");
+        updateBannerText = text("", 15, true);
+        updateBannerText.setPadding(0, dp(6), 0, dp(6));
+        updateBanner.addView(updateBannerText);
+        TextView steps = text("1. Play Protect öffnen und „Apps mit Play Protect scannen“ kurz ausschalten.\n"
+                + "2. Herunterladen, Datei öffnen, „Aktualisieren“ tippen.\n"
+                + "3. Danach erinnert dich die App, Play Protect wieder einzuschalten.", 13, false);
+        steps.setTextColor(Color.rgb(0xC8, 0xCC, 0xD8));
+        steps.setLineSpacing(dp(2), 1f);
+        updateBanner.addView(steps);
+        updateBanner.addView(button("1. Play Protect öffnen", v -> AppUpdate.openPlayProtect(this)));
+        updateBanner.addView(button("2. Herunterladen & installieren", v -> {
+            prefs.edit().putBoolean("updateStarted", true).apply();
+            AppUpdate.openDownload(this);
+        }));
+        updateBanner.setVisibility(View.GONE);
+        return updateBanner;
+    }
+
+    /** Einmalige Erinnerung nach einem Update: Play Protect wieder einschalten. */
+    private View buildReminderBanner() {
+        reminderBanner = card("✓ Aktualisiert");
+        TextView t = text("Falls du Play Protect für das Update ausgeschaltet hast: bitte wieder einschalten.",
+                14, false);
+        t.setPadding(0, dp(6), 0, dp(6));
+        reminderBanner.addView(t);
+        reminderBanner.addView(button("Play Protect öffnen", v -> {
+            dismissReminder();
+            AppUpdate.openPlayProtect(this);
+        }));
+        reminderBanner.addView(button("Erledigt", v -> dismissReminder()));
+        reminderBanner.setVisibility(View.GONE);
+        return reminderBanner;
+    }
+
+    private void dismissReminder() {
+        prefs.edit().putLong(AppUpdate.KEY_SEEN, versionCode()).putBoolean("updateStarted", false).apply();
+        refreshUpdateBanners();
+    }
+
+    private void refreshUpdateBanners() {
+        if (updateBanner == null) return;
+        long installed = versionCode();
+        int latest = AppUpdate.knownLatest(this);
+        boolean available = latest > installed;
+        updateBannerText.setText("Version 1." + latest + " ist da (installiert: " + versionName() + ").");
+        updateBanner.setVisibility(available ? View.VISIBLE : View.GONE);
+        if (!available) AppUpdate.cancelNotification(this);
+        // Nach einem Update über diesen Weg einmal an Play Protect erinnern.
+        long seen = prefs.getLong(AppUpdate.KEY_SEEN, 0);
+        if (seen == 0) prefs.edit().putLong(AppUpdate.KEY_SEEN, installed).apply();
+        boolean updated = seen != 0 && installed > seen;
+        reminderBanner.setVisibility(updated && prefs.getBoolean("updateStarted", false) ? View.VISIBLE : View.GONE);
+        if (updated && !prefs.getBoolean("updateStarted", false)) {
+            prefs.edit().putLong(AppUpdate.KEY_SEEN, installed).apply();
+        }
+    }
+
+    private void handleUpdateIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(AppUpdate.EXTRA_SHOW_UPDATE, false)) {
+            intent.removeExtra(AppUpdate.EXTRA_SHOW_UPDATE);
+            showTab(false);
+        }
+    }
+
+    /** Für den Update-Hinweis einmal nach der Erlaubnis für Benachrichtigungen fragen. */
+    private void askForNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33 || prefs.getBoolean("askedNotifications", false)) return;
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        prefs.edit().putBoolean("askedNotifications", true).apply();
+        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 11);
+    }
+
     private View buildUpdateCard() {
         LinearLayout card = card("App-Update");
 
@@ -970,18 +1059,16 @@ public class MainActivity extends Activity {
         card.addView(updateStatus);
 
         updateButton = button("Nach Updates suchen", v -> {
-            if (latestVersion > versionCode()) {
-                // Android erlaubt Apps außerhalb eines Stores kein Selbst-Update,
-                // daher lädt der Browser die neue Version.
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE + "Screenshot.apk")));
+            if (AppUpdate.knownLatest(this) > versionCode()) {
+                showTab(false);
             } else {
                 checkForUpdate();
             }
         });
         card.addView(updateButton);
 
-        TextView how = text("Der Browser lädt die neue Version. Danach die Datei öffnen und "
-                + "„Aktualisieren“ tippen. Die Screenshots bleiben erhalten.", 12, false);
+        TextView how = text("Die App sucht alle 6 Stunden selbst nach Updates und meldet sich mit einer "
+                + "Benachrichtigung. Die Screenshots und Einstellungen bleiben beim Update erhalten.", 12, false);
         how.setTextColor(MUTED);
         how.setPadding(0, dp(8), 0, 0);
         card.addView(how);
@@ -993,21 +1080,12 @@ public class MainActivity extends Activity {
         updateButton.setEnabled(false);
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(RELEASE + "version.txt").openConnection();
-                c.setConnectTimeout(10000);
-                c.setReadTimeout(10000);
-                c.setUseCaches(false);
-                int latest;
-                try (BufferedReader in = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
-                    latest = Integer.parseInt(in.readLine().trim());
-                } finally {
-                    c.disconnect();
-                }
+                int latest = AppUpdate.fetchLatest(this);
                 runOnUiThread(() -> {
-                    latestVersion = latest;
                     boolean available = latest > versionCode();
                     showUpdateState(available ? "Neue Version 1." + latest + " verfügbar"
                             : "Die App ist aktuell.", available);
+                    refreshUpdateBanners();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> showUpdateState("Keine Verbindung zum Update-Server.", false));
@@ -1018,7 +1096,7 @@ public class MainActivity extends Activity {
     private void showUpdateState(String status, boolean available) {
         updateStatus.setText(status);
         updateStatus.setTextColor(available ? WARN : MUTED);
-        updateButton.setText(available ? "Update herunterladen" : "Nach Updates suchen");
+        updateButton.setText(available ? "Zum Update (Reiter Bedienung)" : "Nach Updates suchen");
         updateButton.setEnabled(true);
         // Punkt am Reiter „Einstellungen“ zeigt ein Update an.
         updateAvailable = available;

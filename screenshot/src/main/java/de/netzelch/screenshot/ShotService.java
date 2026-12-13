@@ -133,6 +133,8 @@ public class ShotService extends AccessibilityService
     private final StringBuilder longLog = new StringBuilder();
     private long longLogStart;
     private int swipeRetries;
+    private int noMoveRetries;
+    private int grabTimeouts;
     /** Höchster Abstand zwischen Loslassen des ersten und Drücken des zweiten Tipps. */
     private static final long DOUBLE_TAP_MS = 400;
 
@@ -151,6 +153,7 @@ public class ShotService extends AccessibilityService
         updateBadge();
         // Falls die App mitten in einer Aufnahme beendet wurde: Schriftgröße zurücksetzen.
         restoreFont();
+        AppUpdate.schedule(this);
     }
 
     // ------------------------------------------------- Schrift beim Aufnehmen
@@ -465,9 +468,31 @@ public class ShotService extends AccessibilityService
             return;
         }
         lastShot = android.os.SystemClock.uptimeMillis();
+        // Antwortet Android nicht (kommt vor), nach 3 s neu anfordern statt ewig zu warten.
+        boolean[] answered = {false};
+        Runnable timeout = () -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            if (++grabTimeouts > 3) {
+                log("Screenshot viermal ohne Antwort – gebe auf");
+                grabTimeouts = 0;
+                fail.accept(-2);
+                return;
+            }
+            log("Screenshot ohne Antwort nach 3 s – fordere neu an");
+            grab(ok, fail);
+        };
+        handler.postDelayed(timeout, 3000);
         takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
             @Override
             public void onSuccess(ScreenshotResult result) {
+                handler.removeCallbacks(timeout);
+                if (answered[0]) {
+                    result.getHardwareBuffer().close();
+                    return;
+                }
+                answered[0] = true;
+                grabTimeouts = 0;
                 Bitmap bitmap;
                 try (HardwareBuffer buffer = result.getHardwareBuffer()) {
                     Bitmap hw = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
@@ -480,6 +505,9 @@ public class ShotService extends AccessibilityService
 
             @Override
             public void onFailure(int code) {
+                handler.removeCallbacks(timeout);
+                if (answered[0]) return;
+                answered[0] = true;
                 if (code == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
                     lastShot = android.os.SystemClock.uptimeMillis();
                     grab(ok, fail);
@@ -606,6 +634,7 @@ public class ShotService extends AccessibilityService
         busy = true;
         longRunning = true;
         swipeRetries = 0;
+        noMoveRetries = 0;
         vibrate(40);
         // Knopf ganz entfernen: Er wäre sonst im Bild und würde die Wischgesten abfangen.
         updateVisibility();
@@ -718,12 +747,21 @@ public class ShotService extends AccessibilityService
 
         int d = StitchMath.findShift(prevSig, sig, h);
         log("  verschoben um " + d + " Zeilen (0 = keine Bewegung, -1 = passt nicht)");
+        if (d == 0 && noMoveRetries < 1) {
+            // Hat sich nichts bewegt, war vielleicht nur die Wischgeste wirkungslos:
+            // einmal neu wischen, bevor es als Seitenende gilt.
+            noMoveRetries++;
+            log("  keine Bewegung – wische noch einmal");
+            handler.post(this::scrollThenShoot);
+            return;
+        }
         if (d <= 0) {
             // 0: Seitenende erreicht. -1: Bild passt nicht (z. B. Seite gewechselt).
             endReason = d == 0 ? "Seitenende" : "Bild passte nicht mehr";
             longFinish();
             return;
         }
+        noMoveRetries = 0;
         int top = StitchMath.fixedTop(prevSig, sig, h, d);
         int bottom = StitchMath.fixedBottom(prevSig, sig, h);
         log("  fest oben bis " + top + ", fest unten ab " + bottom);
@@ -868,34 +906,64 @@ public class ShotService extends AccessibilityService
             saver.execute(this::longFinish);
         };
         log("Wischen bei x=" + Math.round(x) + " von y=" + Math.round(y0) + " nach y=" + Math.round(y1));
+        // Manchmal meldet Android das Ende einer Wischgeste nie. Dann nicht ewig warten,
+        // sondern nach einer Weile einfach mit der nächsten Aufnahme weitermachen.
+        boolean[] settled = {false};
+        Runnable proceed = () -> {
+            if (settled[0]) return;
+            settled[0] = true;
+            handler.postDelayed(ShotService.this::longShot, 450);
+        };
+        Runnable gestureTimeout = () -> {
+            if (settled[0]) return;
+            log("Wischen ohne Rückmeldung nach 2,5 s – mache weiter");
+            proceed.run();
+        };
+        handler.postDelayed(gestureTimeout, 2500);
         boolean dispatched = dispatchGesture(new GestureDescription.Builder().addStroke(swipe).build(),
                 new GestureResultCallback() {
                     @Override
                     public void onCompleted(GestureDescription g) {
+                        if (settled[0]) return;
                         Path hold = new Path();
                         hold.moveTo(x, yEnd);
                         GestureDescription.StrokeDescription still = swipe.continueStroke(hold, 0, 200, false);
-                        dispatchGesture(new GestureDescription.Builder().addStroke(still).build(),
+                        boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(still).build(),
                                 new GestureResultCallback() {
                                     @Override
                                     public void onCompleted(GestureDescription g2) {
+                                        if (settled[0]) return;
+                                        handler.removeCallbacks(gestureTimeout);
                                         log("Wischen fertig");
-                                        handler.postDelayed(ShotService.this::longShot, 450);
+                                        proceed.run();
                                     }
 
                                     @Override
                                     public void onCancelled(GestureDescription g2) {
+                                        if (settled[0]) return;
+                                        settled[0] = true;
+                                        handler.removeCallbacks(gestureTimeout);
                                         cancelled.run();
                                     }
                                 }, handler);
+                        if (!ok) {
+                            log("Loslassen der Wischgeste abgelehnt – mache weiter");
+                            handler.removeCallbacks(gestureTimeout);
+                            proceed.run();
+                        }
                     }
 
                     @Override
                     public void onCancelled(GestureDescription g) {
+                        if (settled[0]) return;
+                        settled[0] = true;
+                        handler.removeCallbacks(gestureTimeout);
                         cancelled.run();
                     }
                 }, handler);
         if (!dispatched) {
+            settled[0] = true;
+            handler.removeCallbacks(gestureTimeout);
             log("Wischgeste wurde vom System abgelehnt.");
             endReason = "Wischen nicht möglich";
             saver.execute(this::longFinish);
@@ -1293,19 +1361,33 @@ public class ShotService extends AccessibilityService
         p.lineTo(s.width() / 2f, s.height() * 0.75f);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 120)).build();
-        dispatchGesture(g, new GestureResultCallback() {
+        boolean[] settled = {false};
+        Runnable next = () -> {
+            if (settled[0]) return;
+            settled[0] = true;
+            handler.postDelayed(() -> fling(times - 1, then), 400);
+        };
+        // Ohne Rückmeldung von Android nicht hängen bleiben.
+        handler.postDelayed(() -> {
+            if (!settled[0]) log("  Wischen nach oben ohne Rückmeldung – mache weiter");
+            next.run();
+        }, 1500);
+        boolean ok = dispatchGesture(g, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription d) {
-                handler.postDelayed(() -> fling(times - 1, then), 400);
+                next.run();
             }
 
             @Override
             public void onCancelled(GestureDescription d) {
+                if (settled[0]) return;
+                settled[0] = true;
                 log("  Wischen nach oben abgebrochen");
                 seqAbort = true;
                 handler.post(then);
             }
         }, handler);
+        if (!ok) next.run();
     }
 
     /** Größte senkrecht scrollbare Liste (nicht die waagrechten Bilder- oder Chip-Leisten). */

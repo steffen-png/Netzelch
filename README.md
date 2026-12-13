@@ -87,6 +87,11 @@ Ein schwebender Kamera-Knopf über der Trainingsapp: Ein Tipp speichert einen Sc
   Handy mit „Alle hochladen“ und „Alle löschen“ sowie eine Kurzanleitung. **Einstellungen**: Bedienungshilfe,
   Trainingsapp, Google Drive und App-Update. Tippen auf ein Vorschaubild öffnet es, lange drücken teilt oder löscht es.
 
+**Updates:** Die App prüft alle 6 Stunden selbst und meldet eine neue Version per Benachrichtigung. Im Reiter
+„Bedienung“ erscheint dann oben ein Kasten mit „1. Play Protect öffnen“ und „2. Herunterladen & installieren“
+(der Browser lädt die APK, denn Android lässt Apps aus unbekannter Quelle sich nicht selbst installieren).
+Nach dem Update erinnert die App einmal daran, Play Protect wieder einzuschalten.
+
 **Google Drive:** Die App lädt Screenshots über ein kleines Google-Apps-Skript in deinem eigenen Konto in den
 Drive-Ordner hoch, der in der App unter „Ordner in Drive“ steht (Standard „Trainingsapp“; auch Pfade wie
 `Sport/Kernwerk` oder der Link zu einem Drive-Ordner). Das Skript liegt in `screenshot/src/main/res/raw/drive_script.txt`. Einrichten in der App unter „Google Drive“: Skript kopieren, auf
