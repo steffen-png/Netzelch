@@ -133,6 +133,7 @@ public class ShotService extends AccessibilityService
     private final StringBuilder longLog = new StringBuilder();
     private long longLogStart;
     private int swipeRetries;
+    private Rect longList;
     private int noMoveRetries;
     /** Wischstelle: 0 = Mitte, 1 = linkes Drittel, 2 = rechtes Drittel. */
     private int swipeSpot;
@@ -214,6 +215,9 @@ public class ShotService extends AccessibilityService
         int type = event.getEventType();
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return;
+        // Während einer Aufnahme keine Fragen an die App stellen: Ist sie beschäftigt, wartet
+        // Android bis zu 5 s pro Frage, und die Aufnahme steht so lange still.
+        if (longRunning || seqRunning) return;
         // Am zuverlässigsten: das aktive App-Fenster selbst fragen.
         String active = appPackage();
         if (active != null) {
@@ -470,6 +474,7 @@ public class ShotService extends AccessibilityService
             return;
         }
         lastShot = android.os.SystemClock.uptimeMillis();
+        long requested = lastShot;
         // Antwortet Android nicht (kommt vor), nach 3 s neu anfordern statt ewig zu warten.
         boolean[] answered = {false};
         Runnable timeout = () -> {
@@ -495,6 +500,8 @@ public class ShotService extends AccessibilityService
                 }
                 answered[0] = true;
                 grabTimeouts = 0;
+                long took = android.os.SystemClock.uptimeMillis() - requested;
+                if (took > 1500) log("  Screenshot kam erst nach " + took + " ms");
                 Bitmap bitmap;
                 try (HardwareBuffer buffer = result.getHardwareBuffer()) {
                     Bitmap hw = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
@@ -628,8 +635,10 @@ public class ShotService extends AccessibilityService
             return;
         }
         // In der Serie läuft ein gemeinsames Protokoll für alle Teile weiter.
+        // Die Lage der Liste nur einmal pro Aufnahme erfragen, nicht vor jedem Wischen.
+        longList = scrollArea();
         if (seqRunning) {
-            log("Teil " + (seqIndex + 1) + ": langer Screenshot · Liste " + scrollArea());
+            log("Teil " + (seqIndex + 1) + ": langer Screenshot · Liste " + longList);
         } else {
             startLog("Langer Screenshot");
         }
@@ -663,9 +672,10 @@ public class ShotService extends AccessibilityService
                         bitmap.recycle();
                         return;
                     }
-                    // Die Seite steht still: Position der Überschrift passt zum Bild.
-                    Rect heading = findHeading();
-                    saver.execute(() -> longFrame(bitmap, heading));
+                    // Keine Frage an die App nach der Überschrift: Kernwerk meldet sie ohnehin immer
+                    // unten, und ist die App beschäftigt, stünde die Aufnahme bis zu 5 s pro Frage.
+                    // Das Ende („Übungen“) erkennt die App am farbigen Feld im Bild.
+                    saver.execute(() -> longFrame(bitmap, null));
                 },
                 code -> {
                     log("Screenshot fehlgeschlagen, Fehlercode " + code);
@@ -879,11 +889,10 @@ public class ShotService extends AccessibilityService
     /** Wischt ein Stück nach oben und hält kurz still, damit die Seite nicht weiterrollt. */
     private void scrollThenShoot() {
         if (!longRunning) return;
-        if (longDate == null) longDate = findDate();
         Rect s = screen();
         // Auf Tablets (zwei Spalten, Querformat) liegt die scrollende Liste nicht unbedingt
         // in der Mitte: dann mitten in der Liste wischen.
-        Rect list = scrollArea();
+        Rect list = longList;
         Rect area = list != null ? list : s;
         // Wischstelle: Mitte, sonst linkes bzw. rechtes Drittel (falls dort etwas die Geste
         // abfängt, z. B. eine waagrecht wischbare Übungszeile).
