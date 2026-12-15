@@ -78,7 +78,8 @@ final class StitchMath {
      * 0 = nichts hat sich bewegt (Seitenende), -1 = keine sichere Übereinstimmung.
      */
     static int findShift(int[] a, int[] b, int h) {
-        if (score(a, b, h, 0) >= 0.95) return 0;
+        double still = score(a, b, h, 0);
+        if (still >= 0.95) return 0;
         int maxShift = (int) (h * (SAFE_BOTTOM - SAFE_TOP)) - Math.max(30, h / 60);
         int best = -1;
         double bestScore = 0;
@@ -89,6 +90,9 @@ final class StitchMath {
                 best = d;
             }
         }
+        // Ein laufendes Video verändert das Bild, auch wenn nichts gescrollt hat: Passt
+        // „keine Bewegung“ mindestens so gut wie jede Verschiebung, gilt es als Stillstand.
+        if (still >= 0.6 && still + 0.05 >= bestScore) return 0;
         return bestScore >= 0.7 ? best : -1;
     }
 

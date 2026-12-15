@@ -134,6 +134,8 @@ public class ShotService extends AccessibilityService
     private long longLogStart;
     private int swipeRetries;
     private int noMoveRetries;
+    /** Wischstelle: 0 = Mitte, 1 = linkes Drittel, 2 = rechtes Drittel. */
+    private int swipeSpot;
     private int grabTimeouts;
     /** Höchster Abstand zwischen Loslassen des ersten und Drücken des zweiten Tipps. */
     private static final long DOUBLE_TAP_MS = 400;
@@ -635,6 +637,7 @@ public class ShotService extends AccessibilityService
         longRunning = true;
         swipeRetries = 0;
         noMoveRetries = 0;
+        swipeSpot = 0;
         vibrate(40);
         // Knopf ganz entfernen: Er wäre sonst im Bild und würde die Wischgesten abfangen.
         updateVisibility();
@@ -747,11 +750,13 @@ public class ShotService extends AccessibilityService
 
         int d = StitchMath.findShift(prevSig, sig, h);
         log("  verschoben um " + d + " Zeilen (0 = keine Bewegung, -1 = passt nicht)");
-        if (d == 0 && noMoveRetries < 1) {
-            // Hat sich nichts bewegt, war vielleicht nur die Wischgeste wirkungslos:
-            // einmal neu wischen, bevor es als Seitenende gilt.
+        if (d <= 0 && noMoveRetries < 2) {
+            // Nichts bewegt (oder Bild passt nicht, z. B. weil ein Video läuft): vielleicht hat
+            // etwas die Wischgeste abgefangen. An einer anderen Stelle neu wischen, bevor es als
+            // Seitenende gilt. Das aktuelle Bild wird verworfen, das vorige bleibt die Grundlage.
             noMoveRetries++;
-            log("  keine Bewegung – wische noch einmal");
+            swipeSpot++;
+            log("  " + (d == 0 ? "keine Bewegung" : "Bild passt nicht") + " – wische an anderer Stelle noch einmal");
             handler.post(this::scrollThenShoot);
             return;
         }
@@ -879,18 +884,27 @@ public class ShotService extends AccessibilityService
         // Auf Tablets (zwei Spalten, Querformat) liegt die scrollende Liste nicht unbedingt
         // in der Mitte: dann mitten in der Liste wischen.
         Rect list = scrollArea();
-        float x = list != null ? list.exactCenterX() : s.width() / 2f;
+        Rect area = list != null ? list : s;
+        // Wischstelle: Mitte, sonst linkes bzw. rechtes Drittel (falls dort etwas die Geste
+        // abfängt, z. B. eine waagrecht wischbare Übungszeile).
+        float[] spots = {0.5f, 0.25f, 0.75f};
+        float x = area.left + area.width() * spots[swipeSpot % spots.length];
         float y0 = s.height() * 0.62f, y1 = s.height() * 0.30f;
         if (list != null) {
             y0 = Math.min(y0, list.bottom - s.height() * 0.05f);
             y1 = Math.max(y1, list.top + s.height() * 0.05f);
         }
-        float yEnd = y1;
+        // EINE Geste: erst nach oben ziehen, am Ende auf der Stelle zittern (±2 px), damit
+        // der Finger beim Loslassen stillsteht und die Seite nicht weiterrollt. Früher war das
+        // eine zweiteilige Geste; blieb der zweite Teil aus, hing der „Finger“ fest.
         Path move = new Path();
         move.moveTo(x, y0);
         move.lineTo(x, y1);
+        int wiggles = Math.max(20, Math.round((y0 - y1) * 0.3f / 2f));
+        for (int i = 0; i < wiggles; i++) move.lineTo(x, (i % 2 == 0) ? y1 + 2 : y1);
+        move.lineTo(x, y1);
         GestureDescription.StrokeDescription swipe =
-                new GestureDescription.StrokeDescription(move, 0, 500, true);
+                new GestureDescription.StrokeDescription(move, 0, 650);
         Runnable cancelled = () -> {
             log("Wischen abgebrochen (Bildschirm berührt?)");
             if (frames <= 1 && swipeRetries < 2) {
@@ -905,7 +919,8 @@ public class ShotService extends AccessibilityService
             seqAbort = true;
             saver.execute(this::longFinish);
         };
-        log("Wischen bei x=" + Math.round(x) + " von y=" + Math.round(y0) + " nach y=" + Math.round(y1));
+        log("Wischen bei x=" + Math.round(x) + " von y=" + Math.round(y0) + " nach y=" + Math.round(y1)
+                + (swipeSpot % 3 != 0 ? " (andere Stelle)" : ""));
         // Manchmal meldet Android das Ende einer Wischgeste nie. Dann nicht ewig warten,
         // sondern nach einer Weile einfach mit der nächsten Aufnahme weitermachen.
         boolean[] settled = {false};
@@ -916,41 +931,18 @@ public class ShotService extends AccessibilityService
         };
         Runnable gestureTimeout = () -> {
             if (settled[0]) return;
-            log("Wischen ohne Rückmeldung nach 2,5 s – mache weiter");
+            log("Wischen ohne Rückmeldung nach 2 s – mache weiter");
             proceed.run();
         };
-        handler.postDelayed(gestureTimeout, 2500);
+        handler.postDelayed(gestureTimeout, 650 + 1400);
         boolean dispatched = dispatchGesture(new GestureDescription.Builder().addStroke(swipe).build(),
                 new GestureResultCallback() {
                     @Override
                     public void onCompleted(GestureDescription g) {
                         if (settled[0]) return;
-                        Path hold = new Path();
-                        hold.moveTo(x, yEnd);
-                        GestureDescription.StrokeDescription still = swipe.continueStroke(hold, 0, 200, false);
-                        boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(still).build(),
-                                new GestureResultCallback() {
-                                    @Override
-                                    public void onCompleted(GestureDescription g2) {
-                                        if (settled[0]) return;
-                                        handler.removeCallbacks(gestureTimeout);
-                                        log("Wischen fertig");
-                                        proceed.run();
-                                    }
-
-                                    @Override
-                                    public void onCancelled(GestureDescription g2) {
-                                        if (settled[0]) return;
-                                        settled[0] = true;
-                                        handler.removeCallbacks(gestureTimeout);
-                                        cancelled.run();
-                                    }
-                                }, handler);
-                        if (!ok) {
-                            log("Loslassen der Wischgeste abgelehnt – mache weiter");
-                            handler.removeCallbacks(gestureTimeout);
-                            proceed.run();
-                        }
+                        handler.removeCallbacks(gestureTimeout);
+                        log("Wischen fertig");
+                        proceed.run();
                     }
 
                     @Override
