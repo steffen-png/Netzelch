@@ -85,6 +85,10 @@ public class ShotService extends AccessibilityService
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService saver = Executors.newSingleThreadExecutor();
+    /** Eigener Faden für Protokoll-Dateien, damit Schreiben nie die Bildverarbeitung aufhält. */
+    private final ExecutorService logWriter = Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean logWritePending =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private final Map<String, Boolean> appCache = new HashMap<>();
     private Set<String> homeApps;
 
@@ -138,6 +142,8 @@ public class ShotService extends AccessibilityService
     /** Wischstelle: 0 = Mitte, 1 = linkes Drittel, 2 = rechtes Drittel. */
     private int swipeSpot;
     private int grabTimeouts;
+    // Zeitmessung pro Bild fürs Protokoll
+    private volatile long swipeDoneAt, shotWaitMs, copyMs, requestDelayMs;
     /** Höchster Abstand zwischen Loslassen des ersten und Drücken des zweiten Tipps. */
     private static final long DOUBLE_TAP_MS = 400;
 
@@ -475,6 +481,7 @@ public class ShotService extends AccessibilityService
         }
         lastShot = android.os.SystemClock.uptimeMillis();
         long requested = lastShot;
+        if (swipeDoneAt > 0) requestDelayMs = requested - swipeDoneAt;
         // Antwortet Android nicht (kommt vor), nach 3 s neu anfordern statt ewig zu warten.
         boolean[] answered = {false};
         Runnable timeout = () -> {
@@ -501,13 +508,14 @@ public class ShotService extends AccessibilityService
                 answered[0] = true;
                 grabTimeouts = 0;
                 long took = android.os.SystemClock.uptimeMillis() - requested;
-                if (took > 1500) log("  Screenshot kam erst nach " + took + " ms");
+                shotWaitMs = took;
                 Bitmap bitmap;
                 try (HardwareBuffer buffer = result.getHardwareBuffer()) {
                     Bitmap hw = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
                     bitmap = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
                     if (hw != null) hw.recycle();
                 }
+                copyMs = android.os.SystemClock.uptimeMillis() - requested - took;
                 if (bitmap == null) fail.accept(-1);
                 else ok.accept(bitmap);
             }
@@ -619,11 +627,16 @@ public class ShotService extends AccessibilityService
     }
 
     private void writeLog() {
-        String text;
-        synchronized (longLog) {
-            text = longLog.toString();
-        }
-        saver.execute(() -> writeDownload("protokoll.txt", text));
+        // Steht schon ein Schreiben an, schreibt es ohnehin den neuesten Stand mit.
+        if (!logWritePending.compareAndSet(false, true)) return;
+        logWriter.execute(() -> {
+            logWritePending.set(false);
+            String latest;
+            synchronized (longLog) {
+                latest = longLog.toString();
+            }
+            writeDownload("protokoll.txt", latest);
+        });
     }
 
     private void startLong() {
@@ -644,6 +657,8 @@ public class ShotService extends AccessibilityService
         }
         busy = true;
         longRunning = true;
+        Uploader.paused = true;
+        swipeDoneAt = 0;
         swipeRetries = 0;
         noMoveRetries = 0;
         swipeSpot = 0;
@@ -675,7 +690,15 @@ public class ShotService extends AccessibilityService
                     // Keine Frage an die App nach der Überschrift: Kernwerk meldet sie ohnehin immer
                     // unten, und ist die App beschäftigt, stünde die Aufnahme bis zu 5 s pro Frage.
                     // Das Ende („Übungen“) erkennt die App am farbigen Feld im Bild.
-                    saver.execute(() -> longFrame(bitmap, null));
+                    long queued = android.os.SystemClock.uptimeMillis();
+                    saver.execute(() -> {
+                        long queueMs = android.os.SystemClock.uptimeMillis() - queued;
+                        if (frames > 0) {
+                            log("  Zeiten: bis Anfrage " + requestDelayMs + " ms, Screenshot " + shotWaitMs
+                                    + " ms, Kopie " + copyMs + " ms, Warteschlange " + queueMs + " ms");
+                        }
+                        longFrame(bitmap, null);
+                    });
                 },
                 code -> {
                     log("Screenshot fehlgeschlagen, Fehlercode " + code);
@@ -941,6 +964,7 @@ public class ShotService extends AccessibilityService
         Runnable gestureTimeout = () -> {
             if (settled[0]) return;
             log("Wischen ohne Rückmeldung nach 2 s – mache weiter");
+            swipeDoneAt = android.os.SystemClock.uptimeMillis();
             proceed.run();
         };
         handler.postDelayed(gestureTimeout, 650 + 1400);
@@ -950,6 +974,7 @@ public class ShotService extends AccessibilityService
                     public void onCompleted(GestureDescription g) {
                         if (settled[0]) return;
                         handler.removeCallbacks(gestureTimeout);
+                        swipeDoneAt = android.os.SystemClock.uptimeMillis();
                         log("Wischen fertig");
                         proceed.run();
                     }
@@ -1020,6 +1045,7 @@ public class ShotService extends AccessibilityService
             if (!seqRunning) restoreFont();
             syncForeground();
             updateVisibility();
+            if (!seqRunning) resumeUploads();
             if (image == null) {
                 failed("Zu wenig Speicher für das lange Bild.");
             } else if (seqRunning) {
@@ -1074,6 +1100,15 @@ public class ShotService extends AccessibilityService
             log("Kopfbereich: zu wenig Speicher zum Zuschneiden, Bild bleibt unverändert");
             return image;
         }
+    }
+
+    /** Uploads nach Aufnahme/Serie wieder erlauben; erst nach dem Speichern starten. */
+    private void resumeUploads() {
+        handler.postDelayed(() -> {
+            if (longRunning || seqRunning) return;
+            Uploader.paused = false;
+            Uploader.schedule(this);
+        }, 1500);
     }
 
     private void runLongDone() {
@@ -1176,6 +1211,7 @@ public class ShotService extends AccessibilityService
             return;
         }
         seqRunning = true;
+        Uploader.paused = true;
         seqAbort = false;
         seqTitles = titles;
         seqIndex = 0;
@@ -1232,6 +1268,7 @@ public class ShotService extends AccessibilityService
         restoreFont();
         log("Serie fertig: " + seqDoneCount + " von " + seqTitles.size() + " Teilen");
         writeLog();
+        resumeUploads();
         syncForeground();
         longDone = null;
         longTitle = null;
@@ -1467,7 +1504,7 @@ public class ShotService extends AccessibilityService
         StringBuilder sb = new StringBuilder("Gefundene Teile: ").append(found).append("\n\n");
         dump(appRoot(), 0, sb, new int[]{0});
         String text = sb.toString();
-        saver.execute(() -> writeDownload("seitenstruktur.txt", text));
+        logWriter.execute(() -> writeDownload("seitenstruktur.txt", text));
     }
 
     /** Schreibt eine Textdatei nach Download/Trainingsapp (ersetzt eine gleichnamige). */

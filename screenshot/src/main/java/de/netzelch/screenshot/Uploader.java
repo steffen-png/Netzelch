@@ -114,8 +114,14 @@ final class Uploader {
     }
 
     /** Startet den Hintergrundauftrag, falls etwas wartet und er nicht schon läuft. */
+    /**
+     * Während einer Aufnahme oder Serie pausieren die Uploads: Sie lesen und löschen Bilder im
+     * selben Medienspeicher, den die Aufnahme gerade benutzt, und bremsen sie sonst aus.
+     */
+    static volatile boolean paused;
+
     static void schedule(Context c) {
-        if (pending(c).isEmpty() || !configured(c)) return;
+        if (paused || pending(c).isEmpty() || !configured(c)) return;
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js.getPendingJob(JOB_ID) != null) return;
         js.schedule(new JobInfo.Builder(JOB_ID, new ComponentName(c, UploadJob.class))

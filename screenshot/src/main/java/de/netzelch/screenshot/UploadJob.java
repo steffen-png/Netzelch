@@ -22,6 +22,8 @@ public class UploadJob extends JobService {
             String time = new SimpleDateFormat("HH:mm", Locale.GERMANY).format(new Date());
             // Neue Bilder, die währenddessen dazukommen, werden gleich mit erledigt.
             while (!stopped) {
+                // Läuft gerade eine Aufnahme, später weitermachen (die Aufnahme startet uns neu).
+                if (Uploader.paused) break;
                 Set<String> pending = Uploader.pending(this);
                 if (pending.isEmpty()) break;
                 String uri = pending.iterator().next();
