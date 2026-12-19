@@ -102,6 +102,8 @@ public class ShotService extends AccessibilityService
     private final Runnable badgeRefresh = this::updateBadge;
     private WindowManager.LayoutParams lp;
     private boolean attached;
+    /** Knopf-Fenster während einer Aufnahme: vorhanden, aber durchsichtig und nicht berührbar. */
+    private boolean ghost;
     private boolean busy;
     private String foreground = "";
 
@@ -341,9 +343,34 @@ public class ShotService extends AccessibilityService
             seqRunning = false;
             busy = false;
             restoreFont();
+            captureEnded();
+        }
+        // Während einer Aufnahme bleibt das Knopf-Fenster da, aber unsichtbar und nicht berührbar.
+        // Ohne sichtbares Fenster stuft Android die App als Hintergrund ein und drosselt sie;
+        // das führte zu Pausen von mehreren Sekunden mitten in der Aufnahme.
+        if (longRunning || seqRunning) {
+            if (!ghost) {
+                ghost = true;
+                root.setAlpha(0f);
+                lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                if (attached) {
+                    wm.updateViewLayout(root, lp);
+                } else {
+                    clamp();
+                    wm.addView(root, lp);
+                    attached = true;
+                }
+            }
+            return;
+        }
+        if (ghost) {
+            ghost = false;
+            root.setAlpha(1f);
+            lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            if (attached) wm.updateViewLayout(root, lp);
         }
         String target = prefs.getString(KEY_TARGET, "");
-        boolean show = !longRunning && !seqRunning && prefs.getBoolean(KEY_ENABLED, true)
+        boolean show = prefs.getBoolean(KEY_ENABLED, true)
                 && (target.isEmpty() || target.equals(foreground));
         if (show && !attached) {
             clamp();
@@ -608,6 +635,7 @@ public class ShotService extends AccessibilityService
                 longRunning = false;
                 busy = false;
                 if (!seqRunning) restoreFont();
+                if (!seqRunning) captureEnded();
                 syncForeground();
                 updateVisibility();
                 runLongDone();
@@ -658,6 +686,7 @@ public class ShotService extends AccessibilityService
         busy = true;
         longRunning = true;
         Uploader.paused = true;
+        captureStarted();
         swipeDoneAt = 0;
         swipeRetries = 0;
         noMoveRetries = 0;
@@ -706,6 +735,7 @@ public class ShotService extends AccessibilityService
                         writeLog();
                         longRunning = false;
                         if (!seqRunning) restoreFont();
+                        if (!seqRunning) captureEnded();
                         updateVisibility();
                         failed("Screenshot nicht möglich (Fehler " + code + ").");
                         runLongDone();
@@ -731,6 +761,7 @@ public class ShotService extends AccessibilityService
                 handler.post(() -> {
                     longRunning = false;
                     if (!seqRunning) restoreFont();
+                    if (!seqRunning) captureEnded();
                     updateVisibility();
                     failed("Langer Screenshot: " + t.getClass().getSimpleName() + ". Details in Download/Trainingsapp/protokoll.txt");
                     runLongDone();
@@ -1007,6 +1038,7 @@ public class ShotService extends AccessibilityService
                 longRunning = false;
                 busy = false;
                 if (!seqRunning) restoreFont();
+                if (!seqRunning) captureEnded();
                 syncForeground();
                 updateVisibility();
                 failed("Langer Screenshot: Fehler beim Speichern (" + t.getClass().getSimpleName() + ").");
@@ -1045,7 +1077,7 @@ public class ShotService extends AccessibilityService
             if (!seqRunning) restoreFont();
             syncForeground();
             updateVisibility();
-            if (!seqRunning) resumeUploads();
+            if (!seqRunning) captureEnded();
             if (image == null) {
                 failed("Zu wenig Speicher für das lange Bild.");
             } else if (seqRunning) {
@@ -1100,6 +1132,81 @@ public class ShotService extends AccessibilityService
             log("Kopfbereich: zu wenig Speicher zum Zuschneiden, Bild bleibt unverändert");
             return image;
         }
+    }
+
+    // ------------------------------------------------ Rechenzeit und Hänger-Monitor
+
+    private volatile boolean monitorOn;
+    private volatile long mainBeat;
+
+    /** Für die Dauer der Aufnahme: höhere Priorität und Hänger-Monitor an. */
+    private void captureStarted() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+        } catch (RuntimeException e) {
+            log("  Priorität nicht erhöht: " + e.getMessage());
+        }
+        saver.execute(() -> {
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+            } catch (RuntimeException ignored) {
+            }
+        });
+        if (monitorOn) return;
+        monitorOn = true;
+        mainBeat = android.os.SystemClock.uptimeMillis();
+        Thread t = new Thread(() -> {
+            boolean reported = false;
+            while (monitorOn) {
+                long before = android.os.SystemClock.uptimeMillis();
+                handler.post(() -> mainBeat = android.os.SystemClock.uptimeMillis());
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                long now = android.os.SystemClock.uptimeMillis();
+                long late = now - before - 200;
+                if (late > 1000) {
+                    // Auch dieser Faden kam nicht dran: Die ganze App bekam keine Rechenzeit.
+                    log("  ⚠ ganze App stand " + late + " ms still (keine Rechenzeit vom System)");
+                    continue;
+                }
+                long lag = now - mainBeat;
+                if (lag > 1200 && !reported) {
+                    reported = true;
+                    log("  ⚠ Hauptfaden reagiert seit " + lag + " ms nicht, steckt in: " + mainStack());
+                } else if (lag < 500 && reported) {
+                    reported = false;
+                    log("  Hauptfaden wieder frei");
+                }
+            }
+        }, "Haenger-Monitor");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Nach Aufnahme bzw. Serie: Priorität normal, Monitor aus, Uploads wieder erlauben. */
+    private void captureEnded() {
+        monitorOn = false;
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
+        } catch (RuntimeException ignored) {
+        }
+        resumeUploads();
+    }
+
+    /** Die obersten Aufrufe des Hauptfadens, z. B. „AccessibilityInteractionClient.getRoot:812 ← …“. */
+    private static String mainStack() {
+        StackTraceElement[] st = Looper.getMainLooper().getThread().getStackTrace();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < st.length && i < 8; i++) {
+            if (i > 0) sb.append(" ← ");
+            String cls = st[i].getClassName();
+            sb.append(cls.substring(cls.lastIndexOf('.') + 1)).append('.').append(st[i].getMethodName())
+                    .append(':').append(st[i].getLineNumber());
+        }
+        return sb.toString();
     }
 
     /** Uploads nach Aufnahme/Serie wieder erlauben; erst nach dem Speichern starten. */
@@ -1212,6 +1319,7 @@ public class ShotService extends AccessibilityService
         }
         seqRunning = true;
         Uploader.paused = true;
+        captureStarted();
         seqAbort = false;
         seqTitles = titles;
         seqIndex = 0;
@@ -1268,7 +1376,7 @@ public class ShotService extends AccessibilityService
         restoreFont();
         log("Serie fertig: " + seqDoneCount + " von " + seqTitles.size() + " Teilen");
         writeLog();
-        resumeUploads();
+        captureEnded();
         syncForeground();
         longDone = null;
         longTitle = null;
